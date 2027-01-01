@@ -200,7 +200,16 @@
   };
   dfs(0);return out;
  }
+ let cachedKey='',cachedResults=[];
  function combinations(){
+  const key=JSON.stringify([kind,typeSlots,candidates]);
+  if(cachedKey!==key){
+   cachedResults=computeCombinations();
+   cachedKey=key;
+  }
+  return cachedResults;
+ }
+ function computeCombinations(){
   if(typeSlots.length!==5)return [];
   const counts=typeCounts();
   const options=candidates.map((group,i)=>chooseCards(group,counts[i]));
@@ -402,7 +411,7 @@
  async function load(){
   try{
    const data=await Promise.all(['support_skill_hints.json','support_skill_events.json'].map(f=>catalogJSON('./data/'+f)));
-   [hints,events]=data;
+   [hints,events]=data;cachedKey='';
    render();
   }catch(err){
    console.error('스킬 DB 로딩 실패',err);
@@ -411,5 +420,12 @@
  }
  read();
  updateCatalog(window.umamemoCatalog.cards,window.umamemoCatalog.images);
- load();
+ const observer=new MutationObserver(startWhenVisible);
+ function startWhenVisible(){
+  if(root.hidden)return;
+  observer.disconnect();
+  load();
+ }
+ observer.observe(root,{attributes:true,attributeFilter:['hidden']});
+ startWhenVisible();
 })();

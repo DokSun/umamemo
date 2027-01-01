@@ -2,13 +2,13 @@
 const SERVER_KEY='uma-tracker-server-v1';
 let serverMode=localStorage.getItem(SERVER_KEY)==='jp'?'jp':'ko';
 let KEY=serverMode==='ko'?'uma-tracker-v1':'uma-tracker-v1-jp';
-function initialState(){return {slots:Array.from({length:6},()=>({id:null,step:0,random:[false,false],groupCount:3})),scenario:''}}
+function initialState(){return {slots:Array.from({length:6},()=>({id:null,step:0,random:[false,false],groupCount:3})),scenario:'',friendOutingLinks:{}}}
 function readState(){
  const base=initialState();
  try{
   const old=JSON.parse(localStorage.getItem(KEY));
   if(old&&Array.isArray(old.slots))
-   return {...base,...old,slots:Array.from({length:6},(_,i)=>({...base.slots[i],...(old.slots[i]||{})}))};
+   return {...base,...old,slots:Array.from({length:6},(_,i)=>({...base.slots[i],...(old.slots[i]||{})})),friendOutingLinks:old.friendOutingLinks&&typeof old.friendOutingLinks==='object'&&!Array.isArray(old.friendOutingLinks)?old.friendOutingLinks:{}};
  }catch(err){console.warn('진행 상태 읽기 실패',err)}
  return base;
 }
@@ -25,11 +25,11 @@ try{confirmCounterReset=localStorage.getItem(RESET_POPUP_KEY)!=='off'}catch(e){c
 
 const TOOLS={
  counter:{name:'서포트 이벤트 카운팅',scope:'session',element:'counter-panel',
-  reset(){state.slots.forEach(s=>{s.step=0;s.random=[false,false]});state.slots.forEach((_,i)=>updateEvents(i));save()}},
+  reset(){state.slots.forEach(s=>{s.step=0;s.random=[false,false]});state.friendOutingLinks={};state.slots.forEach((_,i)=>updateEvents(i));save()}},
  memo:{name:'메모장',scope:'independent',element:'memo-panel',
   reset(){state.scenario='';$('scenario').value='';save()}},
- schedule:{name:'스케줄표',scope:'session',element:'schedule-panel',
-  reset(){resetCurrentScheduleOnly()}}
+ schedule:{name:'육성 기록',group:'record',scope:'session',element:'schedule-panel',reset(){resetCurrentScheduleOnly()}},
+ plan:{name:'육성 계획',group:'plan',scope:'independent',element:'plan-panel',reset(){}},
 };
 function readLayout(){
  const initial={mode:'split',tool:'memo',ratio:60,reversed:false};
@@ -46,7 +46,11 @@ function readLayout(){
 }
 const layout=readLayout();
 function saveLayout(){try{localStorage.setItem(LAYOUT_KEY,JSON.stringify(layout))}catch(e){console.warn('화면 설정 저장 실패',e)}}
-function visibleToolIds(){return layout.mode==='single'?[layout.tool]:['counter',layout.tool==='counter'?'memo':layout.tool]}
+function isSoloLayout(){return layout.tool==='plan'||layout.mode==='single';}
+function visibleToolIds(){return isSoloLayout()?[layout.tool]:['counter',layout.tool==='counter'?'memo':layout.tool]}
+function shouldShowScheduleReset(ids=visibleToolIds()){
+ return !scheduleEditingPlan&&ids.includes('schedule')&&!ids.includes('counter');
+}
 function renderResetActions(){
  const ids=visibleToolIds();
  const sessionIds=ids.filter(id=>TOOLS[id].scope==='session');
@@ -59,21 +63,29 @@ function renderResetActions(){
  counterFooter.hidden=!ids.includes('counter');
  memoFooter.hidden=!ids.includes('memo');
  secondary.dataset.targets='memo';
- scheduleFooter.hidden=!ids.includes('schedule');
+ // The counter's unified reset already clears both records in split mode.
+ // The save button moved to the header. Never show an empty footer in split mode.
+ scheduleFooter.hidden=!shouldShowScheduleReset(ids);
+ $('schedule-reset').hidden=!shouldShowScheduleReset(ids);
  $('schedule-reset').dataset.targets='schedule';
 }
 function applyLayout(){
  if(layout.mode==='split'&&layout.tool==='counter')layout.tool='memo';
- const ids=visibleToolIds(),workspace=$('workspace'),solo=layout.mode==='single';
+ const ids=visibleToolIds(),workspace=$('workspace'),solo=isSoloLayout(),planOnly=layout.tool==='plan';
  workspace.classList.toggle('single',solo);
  workspace.classList.toggle('split',!solo);
  workspace.classList.toggle('reversed',!solo&&layout.reversed);
  workspace.style.setProperty('--counter-share',layout.ratio+'fr');
  workspace.style.setProperty('--other-share',(100-layout.ratio)+'fr');
  for(const [id,tool] of Object.entries(TOOLS))$(tool.element).hidden=!ids.includes(id);
- $('split-toggle').checked=!solo;
+ if(ids.includes('plan')&&scheduleEditingPlan){$('plan-panel').hidden=true;$('schedule-panel').hidden=false;}
+ $('split-toggle').checked=layout.mode==='split';
+ $('split-toggle').disabled=planOnly;
  $('split-ratio').querySelectorAll('input[type="radio"]').forEach(r=>{r.checked=Number(r.value)===layout.ratio});
- $('split-options').hidden=solo;
+ $('split-options').hidden=false;
+ $('split-options').classList.toggle('inactive',solo);
+ $('split-ratio').disabled=solo;
+ $('swap-panels').disabled=solo;
  $('swap-panels').setAttribute('aria-pressed',String(layout.reversed));
  $('tool-menu-list').querySelectorAll('[data-tool]').forEach(btn=>{
   const active=btn.dataset.tool===layout.tool;
@@ -81,6 +93,7 @@ function applyLayout(){
   btn.setAttribute('aria-current',active?'true':'false');
  });
  renderResetActions();
+ if(ids.includes('schedule'))queueGoalPeriods();
  saveLayout();
 }
 function resetTargets(button){
@@ -90,8 +103,9 @@ function resetTargets(button){
  const includesSchedule=ids.includes('schedule');
  const desc=ids.length===1?(includesSchedule?'현재 육성 스케줄을':TOOLS[ids[0]].name+'의 기록을'):'현재 표시된 육성 기록을 모두';
  const sessionReset=ids.every(id=>TOOLS[id].scope==='session');
- const planNotice=includesSchedule?'\n\n저장된 계획은 유지되고 지정한 초기 계획이 육성 기록에 다시 적용됩니다.':'';
- if((!sessionReset||confirmCounterReset)&&!confirm(desc+' 초기화할까요?'+planNotice))return;
+
+ const popupHint=ids.includes('counter')?'\n\n≡ 기능 > 설정 > 카운팅 설정 > 초기화 팝업에서 이 확인창을 표시하지 않도록 설정할 수 있습니다.':'';
+ if((!sessionReset||confirmCounterReset)&&!confirm(desc+' 초기화할까요?'+popupHint))return;
  ids.forEach(id=>TOOLS[id].reset());
  toast(includesSchedule?(ids.length>1?'이벤트 카운팅을 초기화하고 육성 기록을 초기 계획으로 복원했습니다.':'육성 기록을 초기 계획으로 복원했습니다.'):ids.length>1?'육성 기록을 함께 초기화했습니다':'초기화했습니다');
 }
@@ -106,25 +120,106 @@ function toggleToolMenu(open){
   $('tool-menu-close').focus();
  }
 }
+// Settings are inline accordion sections within the feature drawer.
+// The original form elements are moved into the drawer once so saved settings
+// and all existing change handlers keep their identity.
+function toggleInlineSettings(tab){
+ const button=$('tool-menu-list').querySelector('[data-settings-open="'+tab+'"]');
+ if(!button)return;
+ const open=button.getAttribute('aria-expanded')!=='true';
+ $('tool-menu-list').querySelectorAll('[data-settings-open]').forEach(item=>{
+  const selected=open&&item===button;
+  item.setAttribute('aria-expanded',String(selected));
+  const pane=$(item.getAttribute('aria-controls'));
+  pane.hidden=!selected;
+ });
+ if(open)button.scrollIntoView({block:'nearest'});
+}
+function setupInlineSettings(){
+ for(const tab of ['counter','general']){
+  const source=$('settings-source').querySelector('[data-settings-pane="'+tab+'"]');
+  const target=$('settings-inline-'+tab);
+  source.hidden=false;
+  target.appendChild(source);
+ }
+ $('settings-source').remove();
+}
+function initSettings(){
+ $('schedule-edit-settings-open').addEventListener('click',()=>{
+  if(!scheduleEditingPlan)return;
+  const fields=$('plan-info-fields');
+  fields.hidden=!fields.hidden;
+  if(!fields.hidden){
+   renderScheduleCharacterOptionsFor($('plan-edit-character'),scheduleCurrent.character);
+   $('plan-edit-scenario').value=scheduleCurrent.scenario;
+   $('plan-edit-character').focus();
+  }
+ });
+ $('plan-edit-character').addEventListener('change',e=>{
+  if(!scheduleEditingPlan)return;
+  scheduleCurrent.character=e.target.value;
+  renderSchedule();
+ });
+ $('plan-edit-scenario').addEventListener('change',e=>{
+  if(!scheduleEditingPlan||!Object.hasOwn(SCHEDULE_SCENARIO_ACTIONS,e.target.value))return;
+  scheduleCurrent.scenario=e.target.value;
+  // Preserve all compatible actions, but drop scenario-only commands when
+  // switching to a scenario that doesn't offer them.
+  const normalized=normalizeSchedule(scheduleCurrent);
+  scheduleCurrent.turns=normalized.turns;
+  scheduleCurrent.scenarioData=normalized.scenarioData;
+  renderSchedule();
+ });
+
+}
 function initWorkspace(){
- $('tool-menu-list').replaceChildren(...Object.entries(TOOLS).map(([id,t])=>{
-  const btn=document.createElement('button');
-  btn.type='button';btn.dataset.tool=id;
-  btn.textContent=t.name;
-  btn.className='tool-menu-item';
-  return btn;
- }));
+ const nodes=[];
+ for(const [category,heading,ids] of [['plan','계획',['plan']],['record','기록',['counter','schedule','memo']]]){
+  const group=document.createElement('div');group.className='tool-menu-heading tool-menu-group-heading';group.dataset.toolCategory=category;group.textContent=heading;nodes.push(group);
+  for(const id of ids){const tool=TOOLS[id];const btn=document.createElement('button');btn.type='button';btn.dataset.tool=id;btn.textContent=tool.name;btn.className='tool-menu-item';nodes.push(btn);}
+ }
+ const settingsGroup=document.createElement('div');
+ settingsGroup.className='tool-menu-heading tool-menu-group-heading';
+ settingsGroup.dataset.toolCategory='settings';
+ settingsGroup.textContent='설정';
+ nodes.push(settingsGroup);
+ const counterButton=document.createElement('button');
+ counterButton.type='button';
+ counterButton.className='tool-menu-item tool-menu-setting-item';
+ counterButton.dataset.settingsOpen='counter';
+ counterButton.textContent='카운팅 설정';
+ counterButton.setAttribute('aria-expanded','false');
+ counterButton.setAttribute('aria-controls','settings-inline-counter');
+ const counterPanel=document.createElement('div');
+ counterPanel.id='settings-inline-counter';
+ counterPanel.className='tool-setting-panel';
+ counterPanel.hidden=true;
+ nodes.push(counterButton,counterPanel);
+ const generalPanel=document.createElement('div');
+ generalPanel.id='settings-inline-general';
+ generalPanel.className='tool-setting-panel permanent-settings-panel';
+ nodes.push(generalPanel);
+ $('tool-menu-list').replaceChildren(...nodes);
+ setupInlineSettings();
  $('tool-menu-toggle').addEventListener('click',()=>toggleToolMenu($('tool-menu').hidden));
  $('tool-menu-close').addEventListener('click',()=>{toggleToolMenu(false);$('tool-menu-toggle').focus()});
  $('tool-menu-backdrop').addEventListener('click',()=>{toggleToolMenu(false);$('tool-menu-toggle').focus()});
  $('tool-menu-list').addEventListener('click',e=>{
+  const settingsButton=e.target.closest('[data-settings-open]');
+  if(settingsButton){toggleInlineSettings(settingsButton.dataset.settingsOpen);return}
   const btn=e.target.closest('[data-tool]');if(!btn)return;
+  if(scheduleEditingPlan&&btn.dataset.tool!=='plan'){
+   if(!confirm('저장하지 않은 계획 편집을 취소하고 다른 기능으로 이동할까요?'))return;
+   scheduleFinishPlanEdit(false);
+  }
   if(layout.mode==='split'&&btn.dataset.tool==='counter')layout.mode='single';
   layout.tool=btn.dataset.tool;
   applyLayout();
+  renderSchedule();
   toggleToolMenu(false);
  });
  $('split-toggle').addEventListener('change',e=>{
+  if(layout.tool==='plan'){e.target.checked=layout.mode==='split';return;}
   layout.mode=e.target.checked?'split':'single';
   if(layout.mode==='split'&&layout.tool==='counter')layout.tool='memo';
   applyLayout();
@@ -183,7 +278,22 @@ let scheduleDb={characters:[],races:[]};
 const SCHEDULE_YEAR_ORDER=['junior','classic','senior'];
 const SCHEDULE_YEAR_KO={junior:'주니어',classic:'클래식',senior:'시니어'};
 function scheduleGlobalTurn(year,halfMonthIndex){return SCHEDULE_YEAR_ORDER.indexOf(year)*24+halfMonthIndex+1}
-function findScheduleCharacter(value=scheduleCurrent.character){return scheduleDb.characters.find(c=>c.id===value||c.ko===value||c.en===value||c.legacyIds?.includes(value))}
+const characterIndex=new Map(),racesByTurn=new Map();
+function indexSchedule(){
+ characterIndex.clear();racesByTurn.clear();
+ for(const ch of scheduleDb.characters){
+  for(const key of [ch.id,ch.ko,ch.en,...(ch.legacyIds||[])])
+   if(key&&!characterIndex.has(key))characterIndex.set(key,ch);
+ }
+ for(const race of scheduleDb.races){
+  if(!racesByTurn.has(race.t))racesByTurn.set(race.t,[]);
+  racesByTurn.get(race.t).push(race);
+ }
+ for(const races of racesByTurn.values())races.sort((a,b)=>
+  (Number(a.rid)||Number.MAX_SAFE_INTEGER)-(Number(b.rid)||Number.MAX_SAFE_INTEGER)||
+  scheduleRaceName(a).localeCompare(scheduleRaceName(b),'ko'));
+}
+function findScheduleCharacter(value=scheduleCurrent.character){return characterIndex.get(value)}
 function scheduleCharacterLabel(value){
  if(!value)return '캐릭터 미지정';
  return findScheduleCharacter(value)?.ko||(!/^uma-\d+$/.test(value)?value:'캐릭터 정보 불러오는 중');
@@ -194,13 +304,25 @@ function scheduleGoalAt(year,i,source=scheduleCurrent){
  const turn=scheduleGlobalTurn(year,i);
  return character.goals.find(g=>g.t===turn)||null;
 }
+// Non-race objectives have a deadline but do not consume the deadline turn.
+function scheduleGoalRequiresRace(goal){
+ return Boolean(goal?.o?.some(o=>o.rid||o.track||o.m||o.g||o.n==='Junior Make Debut'||o.ko==='주니어급 데뷔전'));
+}
+function scheduleNonRaceGoalPeriods(source=scheduleCurrent){
+ const character=findScheduleCharacter(source.character);
+ if(!character)return [];
+ let lastGoalTurn=0;
+ return [...character.goals].sort((x,y)=>x.t-y.t).flatMap(goal=>{
+  const end=Math.min(72,Number(goal.t)||0);
+  const start=lastGoalTurn+1;
+  lastGoalTurn=Math.max(lastGoalTurn,end);
+  return end>=start&&!scheduleGoalRequiresRace(goal)?[{start,end,label:goal.o.map(scheduleGoalName).join(' / ')}]:[];
+ });
+}
 function scheduleRacesAt(year,i){
  const turn=scheduleGlobalTurn(year,i);
  if(year==='junior'&&i<=12)return []; // Debut only through July first half
- // Race ID ascending is the canonical priority; names/grades do not affect order.
- return scheduleDb.races.filter(r=>r.t===turn).sort((a,b)=>
-  (Number(a.rid)||Number.MAX_SAFE_INTEGER)-(Number(b.rid)||Number.MAX_SAFE_INTEGER)||
-  scheduleRaceName(a).localeCompare(scheduleRaceName(b),'ko'));
+ return racesByTurn.get(turn)||[];
 }
 let scheduleRaceKoNames={};
 const SCHEDULE_RACE_TRANSLATIONS={
@@ -237,24 +359,30 @@ function scheduleGoalDetailHtml(goal){
  }).join('');
  return '<div class="schedule-goal-heading">'+(goal.c?'선택 목표':'육성 목표')+'</div>'+list;
 }
-function renderScheduleCharacterOptions(){
- const selector=$('schedule-character');
- const selected=findScheduleCharacter();
- const value=selected?.id||scheduleCurrent.character;
- selector.replaceChildren(new Option('캐릭터 선택 (목표 레이스 표시)',''));
- for(const ch of scheduleDb.characters){
-  const isSelected=(ch.id||ch.ko)===value;
-  const option=new Option(ch.ko,ch.id||ch.ko);
-  if(isSelected){option.classList.add('current-character');option.style.fontWeight='bold';}
-  selector.add(option);
+function scheduleScenarioLabel(id){
+ return id==='onsen'?'극락♪ 유코마 온천향':id==='island'?'무인도에 어서 오세요 -DESIGN YOUR ISLAND-':'기본';
+}
+const renderedOptions=new WeakMap();
+function renderScheduleCharacterOptionsFor(selector,characterValue){
+ const value=findScheduleCharacter(characterValue)?.id||characterValue;
+ const previous=renderedOptions.get(selector);
+ if(previous?.db!==scheduleDb||previous.value!==value){
+  const options=[new Option('캐릭터 선택 (목표 레이스 표시)','')];
+  for(const ch of scheduleDb.characters){
+   const option=new Option(ch.ko,ch.id||ch.ko);
+   if(option.value===value){option.classList.add('current-character');option.style.fontWeight='bold'}
+   options.push(option);
+  }
+  if(value&&!characterIndex.has(value))options.push(new Option(value+' (목표 정보 없음)',value));
+  selector.replaceChildren(...options);
+  renderedOptions.set(selector,{db:scheduleDb,value});
  }
- if(value&&!scheduleDb.characters.some(ch=>ch.id===value))selector.add(new Option(value+' (목표 정보 없음)',value));
- selector.value=value;
+ if(selector.value!==value)selector.value=value;
 }
 function showScheduleRaceInfo(goal,year,i,selected){
  const info=$('schedule-race-info');
  const active=goal?.o||[];
- const race=scheduleDb.races.find(r=>r.t===scheduleGlobalTurn(year,i)&&r.n===selected);
+ const race=scheduleRacesAt(year,i).find(r=>r.n===selected);
  if(!goal&&!race){info.hidden=true;info.textContent='';return}
  const yearName=SCHEDULE_YEAR_KO[year];
  const date=(1+Math.floor(i/2))+'월 '+(i%2?'후반':'전반');
@@ -264,22 +392,23 @@ function showScheduleRaceInfo(goal,year,i,selected){
 }
 async function loadScheduleDatabase(){
  try{
-  const response=await fetch('./data/schedule_jp.json',{cache:'no-store'});
+  const namesRequest=fetch('./data/race_ko_names.json',{cache:'no-cache'})
+   .then(r=>r.ok?r.json():null).catch(()=>null);
+  const response=await fetch('./data/schedule_jp.json',{cache:'no-cache'});
   if(!response.ok)throw Error('일본 서버 DB HTTP '+response.status);
   const data=await response.json();
   if(!Array.isArray(data.characters)||data.characters.length<100||
      !Array.isArray(data.races)||data.races.length<300)throw Error('일본 서버 DB 형식 또는 데이터 개수 오류');
   scheduleDb={characters:data.characters,races:data.races};
-   try{const kr=await fetch('./data/race_ko_names.json',{cache:'no-store'});
-    if(kr.ok){const names=(await kr.json()).names;scheduleRaceKoNames=names&&typeof names==='object'?names:{};}
-   }catch(e){console.warn('레이스 한국어 목록 로드 실패',e)}
+  const names=(await namesRequest)?.names;
+  if(names&&typeof names==='object')scheduleRaceKoNames=names;
  }catch(err){
   // Never substitute global-only objectives when JP loading fails.
   console.error('일본 서버 스케줄 DB 불러오기 실패',err);
   scheduleDb={characters:[],races:[]};
  }
+ indexSchedule();
  renderSchedule();
- if($('schedule-plans-backdrop')&&!$('schedule-plans-backdrop').hidden)renderSchedulePlans();
 }
 
 const SCHEDULE_ACTIONS={
@@ -290,11 +419,17 @@ const SCHEDULE_ACTIONS={
  wisdom:{label:'지능 훈련',typeIcon:'wisdom'},
  rest:{label:'휴식',image:'./assets/ui/rest.png'},
  outing:{label:'외출',image:'./assets/ui/outing.png'},
+ friend_outing:{label:'친구 외출',image:'./assets/ui/outing.png',friendBadge:true},
+ camp_rest:{label:'여름합숙 휴식',image:'./assets/ui/camp-rest.svg'},
  race:{label:'레이스',image:'./assets/ui/race.png'}
 };
 // Each scenario may define its own extra actions in this registry later.
 // Entries are merged with the shared actions without replacing existing IDs.
-const SCHEDULE_SCENARIO_ACTIONS={basic:{},onsen:{pr:{label:'PR활동',image:'./assets/ui/pr-training-matched.svg',unlocksAt:3}}};
+const SCHEDULE_SCENARIO_ACTIONS={
+ basic:{},
+ island:{island_train:{label:'섬트레',image:'./assets/ui/pr-training-matched.svg',unlocksAt:3}},
+ onsen:{pr:{label:'PR활동',image:'./assets/ui/pr-training-matched.svg',unlocksAt:3}}
+};
 // The nine original Onsen excavation icons are arranged in the order uploaded.
 // spriteIndex maps that visual order to the source image order in the sprite sheet.
 // Sprite positions follow the images' upload order (5,4,2,3,1,9,8,7,6), not filename order.
@@ -307,6 +442,7 @@ function scheduleOnsenUnlocked(id,year,i){
  const dig=SCHEDULE_ONSEN_DIGS[id];
  return !dig||scheduleGlobalTurn(year,i)>=dig.unlocksAt;
 }
+// Digging is a single turn-local marker, not a start/completion state machine.
 const SCHEDULE_ONSEN_EVENTS={...SCHEDULE_ONSEN_DIGS,ticket:{label:'온천권 회복',symbol:'♨'},ticketSuper:{label:'온천권 초회복',symbol:'✦♨'}};
 const SCHEDULE_ONSEN_TICKET_IDS=['ticket','ticketSuper'];
 function scheduleHasTicket(events){return Array.isArray(events)&&events.some(id=>SCHEDULE_ONSEN_TICKET_IDS.includes(id));}
@@ -319,10 +455,10 @@ function scheduleOnsenIconHtml(id){
 function scheduleTurnEventKey(year,i){return year+'-'+i}
 function scheduleOnsenEvents(year,i,source=scheduleCurrent){
  if(scheduleGlobalTurn(year,i)<3)return [];
- const value=source.scenarioEvents?.[scheduleTurnEventKey(year,i)];
+ const value=scheduleOnsenData(source).events?.[scheduleTurnEventKey(year,i)];
  return Array.isArray(value)?value.filter(id=>Object.hasOwn(SCHEDULE_ONSEN_EVENTS,id)&&scheduleOnsenUnlocked(id,year,i)):[];
 }
-function scheduleOnsenTicketBlocked(year,i,events=scheduleCurrent.scenarioEvents){
+function scheduleOnsenTicketBlocked(year,i,events=scheduleOnsenData(scheduleCurrent).events){
  const index=SCHEDULE_YEAR_ORDER.indexOf(year)*24+i;
  if(index<=0)return false;
  const prevYear=SCHEDULE_YEAR_ORDER[Math.floor((index-1)/24)];
@@ -332,7 +468,7 @@ function scheduleOnsenTicketBlocked(year,i,events=scheduleCurrent.scenarioEvents
 function scheduleOnsenTicketStatus(year,i,source=scheduleCurrent){
  const index=SCHEDULE_YEAR_ORDER.indexOf(year)*24+i;
  if(index<0)return {turn:0,superRecovery:false};
- if(scheduleOnsenTicketBlocked(year,i,source.scenarioEvents)){
+ if(scheduleOnsenTicketBlocked(year,i,scheduleOnsenData(source).events)){
   const prevYear=SCHEDULE_YEAR_ORDER[Math.floor((index-1)/24)];
   return {turn:2,superRecovery:scheduleOnsenEvents(prevYear,(index-1)%24,source).includes('ticketSuper')};
  }
@@ -345,6 +481,7 @@ function scheduleOnsenBadges(year,i,source=scheduleCurrent){
  if(source.scenario!=='onsen')return '';
  const events=scheduleOnsenEvents(year,i,source);
  const badges=[];
+ // Only the excavation chosen on this turn is displayed.
  const dig=events.find(id=>Object.hasOwn(SCHEDULE_ONSEN_DIGS,id));
  if(dig)badges.push('<span class="schedule-onsen-dig-badge" title="'+SCHEDULE_ONSEN_DIGS[dig].label+'">'+scheduleOnsenIconHtml(dig)+'</span>');
  const ticket=scheduleOnsenTicketStatus(year,i,source);
@@ -360,17 +497,41 @@ const LEGACY_SCHEDULE_ACTIONS={
  clinic:{label:'보건실 (이전 기록)',icon:'🏥'},
  other:{label:'기타 (이전 기록)',icon:'📝'}
 };
+const actionsByScenario=new Map(Object.entries(SCHEDULE_SCENARIO_ACTIONS)
+ .map(([id,extra])=>[id,{...SCHEDULE_ACTIONS,...extra}]));
 function scheduleAvailableActions(scenario='basic'){
- return {...SCHEDULE_ACTIONS,...(SCHEDULE_SCENARIO_ACTIONS[scenario]||{})};
+ return actionsByScenario.get(scenario)||SCHEDULE_ACTIONS;
+}
+// Classic/senior July-August camp; future junior-specific camp rules remain separate.
+function scheduleIsSummerCamp(year,i,scenario){return (year==='classic'||year==='senior')&&i>=12&&i<=15;}
+function scheduleActionVisible(key,action,year,i,scenario){
+ if(!scheduleActionUnlocked(action,year,i))return false;
+ if(scheduleIsSummerCamp(year,i,scenario))return !['rest','outing','friend_outing'].includes(key);
+ if(key==='camp_rest')return false;
+ if(key==='friend_outing'&&scheduleGlobalTurn(year,i)<=3)return false;
+ return true;
+}
+function scheduleActionDisabled(key,year,i){return key==='race'&&year==='junior'&&i<=12;}
+function scheduleFriendOutingCount(excludeYear=null,excludeTurn=null){
+ return SCHEDULE_YEAR_ORDER.reduce((sum,year)=>sum+scheduleCurrent.turns[year].filter((v,i)=>v==='friend_outing'&&!(year===excludeYear&&i===excludeTurn)).length,0);
 }
 // A scenario-specific command can be used from its unlock turn onward.
 function scheduleActionUnlocked(action,year,i){
  return !action?.unlocksAt||scheduleGlobalTurn(year,i)>=action.unlocksAt;
 }
 function scheduleKey(kind){return 'uma-schedule-'+kind+'-v1-'+serverMode}
+const SCHEDULE_DATA_VERSION=2;
+function scheduleOnsenData(source){return source.scenarioData?.onsen||{events:{}}}
+function scheduleScenarioTurnEvents(source,scenario,year,i){return source.scenarioData?.[scenario]?.events?.[scheduleTurnEventKey(year,i)]||[]}
+function scheduleResetScenarioData(source){source.scenarioData={};}
+function scheduleEnsureScenarioData(source,scenario){
+ if(!source.scenarioData||typeof source.scenarioData!=='object')source.scenarioData={};
+ if(!Object.hasOwn(source.scenarioData,scenario))source.scenarioData[scenario]={events:{}};
+ return source.scenarioData[scenario];
+}
 function scheduleSlots(year){return 24}
 function emptySchedule(){
- return {character:'',year:'junior',scenario:'basic',turns:Object.fromEntries(Object.keys(SCHEDULE_YEARS).map(year=>[year,Array(scheduleSlots(year)).fill(null)])),selectedRaces:{},scenarioEvents:{}};
+ return {dataVersion:SCHEDULE_DATA_VERSION,character:'',year:'junior',scenario:'basic',turns:Object.fromEntries(Object.keys(SCHEDULE_YEARS).map(year=>[year,Array(scheduleSlots(year)).fill(null)])),selectedRaces:{},scenarioData:{}};
 }
 function normalizeSchedule(raw){
  const result=emptySchedule();
@@ -378,30 +539,43 @@ function normalizeSchedule(raw){
  result.character=typeof raw.character==='string'?raw.character.slice(0,60):'';
  result.year=Object.hasOwn(SCHEDULE_YEARS,raw.year)?raw.year:'junior';
  result.scenario=typeof raw.scenario==='string'&&Object.hasOwn(SCHEDULE_SCENARIO_ACTIONS,raw.scenario)?raw.scenario:'basic';
- if(raw.scenarioEvents&&typeof raw.scenarioEvents==='object'&&!Array.isArray(raw.scenarioEvents)){
-  for(const [key,events] of Object.entries(raw.scenarioEvents)){
+ // Migrate the previous flat onsen scenarioEvents to a scenario-specific namespace.
+ // An explicit new-format onsen namespace takes precedence over legacy fields.
+ const rawData=raw.scenarioData&&typeof raw.scenarioData==='object'&&!Array.isArray(raw.scenarioData)?raw.scenarioData:{};
+ const rawOnsen=rawData.onsen&&typeof rawData.onsen==='object'&&!Array.isArray(rawData.onsen)?rawData.onsen:null;
+ const rawOnsenEvents=rawOnsen?rawOnsen.events:raw.scenarioEvents;
+ const onsenEvents={};
+ if(rawOnsenEvents&&typeof rawOnsenEvents==='object'&&!Array.isArray(rawOnsenEvents)){
+  for(const [key,events] of Object.entries(rawOnsenEvents)){
    if(!/^(junior|classic|senior)-([0-9]|1[0-9]|2[0-3])$/.test(key)||!Array.isArray(events))continue;
    const [eventYear,eventTurnText]=key.split('-');
    const eventTurn=Number(eventTurnText);
+   // Legacy completion markers (doneN) are not converted into extra choices.
    const valid=scheduleGlobalTurn(eventYear,eventTurn)<3?[]:[...new Set(events.filter(id=>typeof id==='string'&&SCHEDULE_ONSEN_EVENT_IDS.includes(id)&&scheduleOnsenUnlocked(id,eventYear,eventTurn)))];
-   if(valid.length)result.scenarioEvents[key]=valid;
+   const selected=valid.find(id=>Object.hasOwn(SCHEDULE_ONSEN_DIGS,id));
+   const cleaned=valid.filter(id=>!Object.hasOwn(SCHEDULE_ONSEN_DIGS,id));
+   if(selected)cleaned.push(selected);
+   if(cleaned.length)onsenEvents[key]=cleaned;
   }
  }
  // The second turn of a ticket effect cannot activate another ticket.
  for(const year of SCHEDULE_YEAR_ORDER){
   for(let i=0;i<24;i++){
    const key=scheduleTurnEventKey(year,i);
-   let events=result.scenarioEvents[key];
+   let events=onsenEvents[key];
    if(!events)continue;
    const index=SCHEDULE_YEAR_ORDER.indexOf(year)*24+i;
    const py=SCHEDULE_YEAR_ORDER[Math.floor((index-1)/24)];
-   const previous=index>0?result.scenarioEvents[scheduleTurnEventKey(py,(index-1)%24)]:null;
+   const previous=index>0?onsenEvents[scheduleTurnEventKey(py,(index-1)%24)]:null;
    if(scheduleHasTicket(previous))events=events.filter(id=>!SCHEDULE_ONSEN_TICKET_IDS.includes(id));
    if(events.includes('ticketSuper'))events=events.filter(id=>id!=='ticket');
-   if(events.length)result.scenarioEvents[key]=events;
-   else delete result.scenarioEvents[key];
+   if(events.length)onsenEvents[key]=events;
+   else delete onsenEvents[key];
   }
  }
+ // Each scenario owns its own validated data. New scenarios add explicit
+ // normalizers here rather than sharing the former flat onsen event dictionary.
+ if(Object.keys(onsenEvents).length)result.scenarioData.onsen={events:onsenEvents};
  if(raw.selectedRaces&&typeof raw.selectedRaces==='object'){
   result.selectedRaces=Object.fromEntries(Object.entries(raw.selectedRaces).filter(([k,v])=>/^(junior|classic|senior)-([0-9]|1[0-9]|2[0-3])$/.test(k)&&typeof v==='string').map(([k,v])=>[k,v.slice(0,120)]));
  }
@@ -443,6 +617,78 @@ let scheduleTurn=null;
 let scheduleActivePlanId='';
 try{scheduleActivePlanId=localStorage.getItem(scheduleKey('active-plan'))||''}catch(e){}
 let scheduleEditingPlan=null, scheduleRunBeforeEdit=null;
+// Actual completion is separate from plan-filled actions.
+function scheduleReadRecordedTurns(){
+ try{
+  const raw=localStorage.getItem(scheduleKey('recorded-turns-v2'));
+  if(raw!==null){const data=JSON.parse(raw);if(Array.isArray(data))return Array.from({length:72},(_,i)=>data[i]===true)}
+  const oldCount=localStorage.getItem(scheduleKey('completed-turns'));
+  let count=Math.max(0,Math.min(72,Math.trunc(Number(oldCount)||0)));
+  const previous=localStorage.getItem(scheduleKey('current'));
+  if(oldCount===null&&previous&&JSON.parse(previous)?.dataVersion==null){
+   // Legacy runs did not distinguish prefilled plan actions from completed turns.
+   const backup=scheduleKey('before-sequential-records');
+   if(!localStorage.getItem(backup))localStorage.setItem(backup,previous);
+   const plan=scheduleActivePlan()?.schedule;
+   const actions=SCHEDULE_YEAR_ORDER.flatMap(year=>scheduleCurrent.turns[year]);
+   const planned=plan?SCHEDULE_YEAR_ORDER.flatMap(year=>plan.turns[year]):[];
+   while(count<72&&actions[count]&&actions[count]!==planned[count])count++;
+   localStorage.setItem(scheduleKey('recorded-turns-v2'),JSON.stringify(actions.map((_,i)=>i<count)));
+  }
+  return Array.from({length:72},(_,i)=>i<count);
+ }catch(e){return Array(72).fill(false)}
+}
+let scheduleRecordedTurns=scheduleReadRecordedTurns();
+function scheduleCompletedPrefix(){
+ const first=scheduleRecordedTurns.findIndex(done=>!done);
+ return first<0?72:first;
+}
+function scheduleCurrentTurn(){return scheduleCompletedPrefix()+1}
+function scheduleIsRecorded(year,i){return scheduleRecordedTurns[scheduleGlobalTurn(year,i)-1]===true}
+// Only the most recently completed sequential turn can be undone.
+// Earlier recorded turns remain editable without rewinding the run.
+function scheduleCanResetTurn(year,i){
+ const turn=scheduleGlobalTurn(year,i);
+ return Boolean(scheduleEditingPlan)||(turn===scheduleCurrentTurn()-1&&scheduleIsRecorded(year,i));
+}
+function scheduleSaveRecordedTurns(){
+ try{localStorage.setItem(scheduleKey('recorded-turns-v2'),JSON.stringify(scheduleRecordedTurns))}
+ catch(e){console.warn('진행 턴 저장 실패',e)}
+}
+function scheduleResetRecordedTurns(){
+ counterClearFriendOutingLinks();
+ scheduleRecordedTurns=Array(72).fill(false);
+ scheduleSaveRecordedTurns();
+}
+function scheduleTurnEditable(year,i){
+ // Recorded actions can always be revised. Plan-filled future turns are not recorded.
+ return Boolean(scheduleEditingPlan)||scheduleIsRecorded(year,i)||scheduleGlobalTurn(year,i)===scheduleCurrentTurn();
+}
+function scheduleCompleteTurn(year,i){
+ if(scheduleEditingPlan)return;
+ const turn=scheduleGlobalTurn(year,i);
+ if(turn!==scheduleCurrentTurn())return;
+ scheduleRecordedTurns[turn-1]=true;
+ scheduleSaveRecordedTurns();
+ if(turn<72)scheduleCurrent.year=SCHEDULE_YEAR_ORDER[Math.floor(turn/24)];
+ saveScheduleCurrent();
+}
+function scheduleProgressLabel(turn){
+ if(turn>72)return '육성 완료 · 72/72턴';
+ const year=SCHEDULE_YEAR_ORDER[Math.floor((turn-1)/24)];
+ const i=(turn-1)%24;
+ return SCHEDULE_YEAR_KO[year]+' '+(Math.floor(i/2)+1)+'월 '+(i%2===0?'전반':'후반')+' · '+turn+'/72턴';
+}
+function renderScheduleTrainingLevels(){
+ const panel=$('schedule-training-levels');
+ if(!panel)return;
+ panel.hidden=Boolean(scheduleEditingPlan);
+ if(scheduleEditingPlan)return;
+ const current=scheduleCurrentTurn(),completed=current-1;
+ $('schedule-current-turn').textContent=scheduleProgressLabel(current);
+ const status=TrainingLevels.calculate(scheduleCurrent,completed);
+ $('schedule-training-grid').innerHTML=status.levels.map(e=>`<div class="schedule-level-item" aria-label="${e.label} Lv.${e.level}, 일반 훈련 ${e.count}회"><span class="type-icon type-icon-${e.type} schedule-level-type-icon" aria-hidden="true"></span><span class="schedule-level-name">${e.label}</span><strong>Lv.${e.level}</strong><small>${status.summerCamp?'합숙':e.baseLevel===5?'MAX':e.count%4+'/4회'}</small></div>`).join('');
+}
 // The selected plan is an editable starting snapshot, not a display overlay.
 function scheduleInitialRun(){
  const run=normalizeSchedule(scheduleActivePlan()?.schedule||emptySchedule());
@@ -451,7 +697,7 @@ function scheduleInitialRun(){
 }
 function scheduleHasRunData(run){
  return Object.values(run.turns).some(ts=>ts.some(Boolean))||
-  Object.keys(run.scenarioEvents||{}).length>0||
+  Object.values(run.scenarioData||{}).some(data=>Object.keys(data.events||{}).length>0)||
   Object.keys(run.selectedRaces||{}).length>0;
 }
 // Migrate the previous plan-overlay model once, retaining any existing actual records.
@@ -463,11 +709,11 @@ function scheduleMigratePreviousGuide(){
  const merged=normalizeSchedule(scheduleCurrent);
  for(const year of SCHEDULE_YEAR_ORDER)for(let i=0;i<24;i++){
   const k=scheduleTurnEventKey(year,i);
-  if(merged.turns[year][i]||merged.scenarioEvents[k]?.length)continue;
+  if(merged.turns[year][i]||scheduleScenarioTurnEvents(merged,'onsen',year,i).length)continue;
   const act=plan.turns[year]?.[i];
   if(act)merged.turns[year][i]=act;
   if(act==='race'&&plan.selectedRaces[k])merged.selectedRaces[k]=plan.selectedRaces[k];
-  if(plan.scenarioEvents?.[k]?.length)merged.scenarioEvents[k]=[...plan.scenarioEvents[k]];
+  if(scheduleScenarioTurnEvents(plan,'onsen',year,i).length)scheduleEnsureScenarioData(merged,'onsen').events[k]=[...scheduleScenarioTurnEvents(plan,'onsen',year,i)];
  }
  merged.character=plan.character||merged.character;
  merged.scenario=plan.scenario;
@@ -476,25 +722,81 @@ function scheduleMigratePreviousGuide(){
  try{localStorage.setItem(key,'done')}catch(e){}
 }
 function scheduleActivePlan(){return schedulePlans.find(p=>p.id===scheduleActivePlanId)||null}
+function scheduleApplyPlanToUnrecordedTurns(plan){
+ // Replace the previous plan's entries only in unrecorded turns.
+ // Completed turns belong to the live record and must remain untouched.
+ const baseline=normalizeSchedule(plan||emptySchedule());
+ const hasRecorded=scheduleRecordedTurns.some(Boolean);
+ const next=normalizeSchedule(scheduleCurrent);
+ if(!hasRecorded){
+  next.character=baseline.character;
+  next.scenario=baseline.scenario;
+  next.year='junior';
+ }
+ for(const year of SCHEDULE_YEAR_ORDER){
+  for(let i=0;i<24;i++){
+   if(scheduleIsRecorded(year,i))continue;
+   const key=scheduleTurnEventKey(year,i);
+   next.turns[year][i]=baseline.turns[year][i];
+   if(baseline.selectedRaces[key])next.selectedRaces[key]=baseline.selectedRaces[key];
+   else delete next.selectedRaces[key];
+   const originalEvents=scheduleScenarioTurnEvents(baseline,'onsen',year,i);
+   const events=scheduleOnsenData(next).events;
+   if(originalEvents.length)scheduleEnsureScenarioData(next,'onsen').events[key]=[...originalEvents];
+   else if(events)delete events[key];
+  }
+ }
+ scheduleCurrent=normalizeSchedule(next);
+ saveScheduleCurrent();
+}
 function scheduleSetActivePlan(id){
  scheduleActivePlanId=id;
- try{if(id)localStorage.setItem(scheduleKey('active-plan'),id);else localStorage.removeItem(scheduleKey('active-plan'))}catch(e){console.warn(e)}
+ try{
+  if(id)localStorage.setItem(scheduleKey('active-plan'),id);
+  else localStorage.removeItem(scheduleKey('active-plan'));
+  // Selection is metadata only. Do not run an old plan-overlay migration on reload.
+  localStorage.setItem(scheduleKey('initial-plan-migrated-v2'),'done');
+ }catch(e){console.warn(e)}
 }
-function scheduleBeginPlanEdit(entry){
+function scheduleRecordedPlanSnapshot(){
+ // Only completed, explicitly recorded turns belong to an actual-record plan.
+ // Do not accidentally copy future actions inherited from the active initial plan.
+ const snapshot=emptySchedule();
+ snapshot.character=scheduleCurrent.character;
+ snapshot.scenario=scheduleCurrent.scenario;
+ for(const year of SCHEDULE_YEAR_ORDER){
+  for(let i=0;i<24;i++){
+   if(!scheduleIsRecorded(year,i))continue;
+   const key=scheduleTurnEventKey(year,i);
+   snapshot.turns[year][i]=scheduleCurrent.turns[year][i];
+   // The copied plan stores a generic "race" action, never the specific
+   // race selected in the original cultivation record.
+   const events=scheduleScenarioTurnEvents(scheduleCurrent,'onsen',year,i);
+   if(events.length)scheduleEnsureScenarioData(snapshot,'onsen').events[key]=[...events];
+  }
+ }
+ return normalizeSchedule(snapshot);
+}
+function scheduleBeginPlanEdit(entry,initialSnapshot=null){
  if(scheduleEditingPlan)return;
  scheduleRunBeforeEdit=scheduleCurrent;
- scheduleEditingPlan={id:entry?.id||'',name:entry?.name||'',schedule:normalizeSchedule(entry?.schedule||emptySchedule())};
+ // New plans and record-derived plans are independent drafts.
+ // Editing an existing plan preserves its own saved year and schedule.
+ const draft=entry?normalizeSchedule(entry.schedule):initialSnapshot?normalizeSchedule(initialSnapshot):emptySchedule();
+ if(!entry)draft.year='junior';
+ scheduleEditingPlan={id:entry?.id||'',name:entry?.name||'',schedule:draft};
  scheduleCurrent=scheduleEditingPlan.schedule;
- scheduleCurrent.year=scheduleRunBeforeEdit.year;
+ $('schedule-plan-name').value=scheduleEditingPlan.name;
+ $('plan-info-fields').hidden=true;
+ layout.tool='plan';applyLayout();
  closeScheduleDialog();renderSchedule();
 }
 function scheduleFinishPlanEdit(save=false){
  if(!scheduleEditingPlan)return;
  if(save){
-  const raw=prompt('계획 이름',scheduleEditingPlan.name||'새 육성 계획');
-  if(raw===null)return;
-  const name=raw.trim().slice(0,80);
-  if(!name)return toast('계획 이름을 입력해 주세요');
+  const name=$('schedule-plan-name').value.trim().slice(0,80);
+  if(!name){$('schedule-plan-name').focus();return toast('계획 이름을 입력해 주세요')};
+  scheduleEditingPlan.name=name;
   if(scheduleEditingPlan.id){
    const entry=schedulePlans.find(p=>p.id===scheduleEditingPlan.id);
    if(!entry)return toast('저장된 계획을 찾을 수 없습니다');
@@ -508,15 +810,24 @@ function scheduleFinishPlanEdit(save=false){
    if(!saveSchedulePlans()){schedulePlans.pop();return}
   }
  }
+ const updatedActivePlan=save&&scheduleEditingPlan.id&&scheduleEditingPlan.id===scheduleActivePlanId
+  ?schedulePlans.find(plan=>plan.id===scheduleActivePlanId):null;
+ $('plan-info-fields').hidden=true;
  scheduleCurrent=scheduleRunBeforeEdit;
  scheduleRunBeforeEdit=null;scheduleEditingPlan=null;
- closeScheduleDialog();renderSchedule();
+ // Editing the selected plan must also refresh its unrecorded entries in the
+ // working cultivation; otherwise the pre-edit plan remains on screen.
+ if(updatedActivePlan)scheduleApplyPlanToUnrecordedTurns(updatedActivePlan.schedule);
+ closeScheduleDialog();applyLayout();renderSchedule();
  if(save)toast('계획을 저장했습니다');
 }
 // Reset the working cultivation only. Saved plans are separate and must never be cleared here.
 function resetCurrentScheduleOnly(){
  if(scheduleEditingPlan)return;
+ // Restore the entire selected plan, including its first turn.
+ // The plan remains a separate immutable source for the new working run.
  scheduleCurrent=scheduleInitialRun();
+ scheduleResetRecordedTurns();
  scheduleTurn=null;
  saveScheduleCurrent();
  if($('schedule-action-backdrop')&&!$('schedule-action-backdrop').hidden)closeScheduleDialog();
@@ -534,6 +845,7 @@ function saveSchedulePlans(){
 scheduleMigratePreviousGuide();
 function scheduleActionIcon(action){
  if(!action)return '<span class="schedule-empty-mark">+</span>';
+ if(action.friendBadge)return '<span class="schedule-friend-outing-art"><img class="schedule-action-image" src="'+escapeHTML(action.image)+'" alt="" aria-hidden="true" loading="lazy"><img class="schedule-friend-marker" src="./assets/ui/friend-outing-badge.svg" alt="" aria-hidden="true"></span>';
  if(action.image)return '<img class="schedule-action-image" src="'+escapeHTML(action.image)+'" alt="" aria-hidden="true" loading="lazy">';
  if(action.text)return '<span class="schedule-pr-icon" aria-hidden="true">'+escapeHTML(action.text)+'</span>';
  if(action.typeIcon&&['speed','stamina','power','guts','wisdom','friend','group'].includes(action.typeIcon))
@@ -556,49 +868,150 @@ function scheduleBannerHtml(race){
   +' onerror="this.hidden=true;this.nextElementSibling.hidden=false">'+fallback;
 }
 function scheduleIsPrepTurn(year,i){return year==='junior'&&i<12}
-function scheduleIsLockedGoal(year,i){return !!scheduleGoalAt(year,i)}
+function scheduleIsLockedGoal(year,i){return scheduleGoalRequiresRace(scheduleGoalAt(year,i))}
 function renderSchedule(){
  if(!$('schedule-grid'))return;
+ if(layout.tool==='plan'){
+  $('plan-panel').hidden=Boolean(scheduleEditingPlan);
+  $('schedule-panel').hidden=!scheduleEditingPlan;
+ }
+ if(layout.tool==='plan'&&!scheduleEditingPlan)renderPlanPanel();
  const activeYear=scheduleCurrent.year;
- renderScheduleCharacterOptions();
- $('schedule-scenario').value=scheduleCurrent.scenario;
- $('schedule-plan-caption').textContent=scheduleEditingPlan?'계획 편집: '+(scheduleEditingPlan.name||'새 계획'):scheduleActivePlan()?'초기 계획: '+scheduleActivePlan().name:findScheduleCharacter()?.ko||scheduleCurrent.character||'초기 계획 미지정';
- $('schedule-work-title').textContent=scheduleEditingPlan?'육성 계획 편집':'현재 육성';
+ // The global header and common settings always describe the active *recorded*
+ // cultivation, never a plan draft being edited.
+ const recordedRun=scheduleEditingPlan?scheduleRunBeforeEdit:scheduleCurrent;
+ renderScheduleCharacterOptionsFor($('schedule-character'),recordedRun.character);
+ $('schedule-scenario').value=recordedRun.scenario;
+ $('schedule-header-character').textContent=scheduleCharacterLabel(recordedRun.character);
+ $('schedule-header-scenario').textContent=scheduleScenarioLabel(recordedRun.scenario);
+ if($('schedule-panel').hidden)return;
+ if(scheduleEditingPlan){
+  renderScheduleCharacterOptionsFor($('plan-edit-character'),scheduleCurrent.character);
+  $('plan-edit-scenario').value=scheduleCurrent.scenario;
+ }
+ $('schedule-plan-caption').textContent=scheduleEditingPlan?(scheduleEditingPlan.name||'새 계획'):scheduleActivePlan()?scheduleActivePlan().name:'초기 계획 미지정';
+ $('schedule-save-as-plan').hidden=Boolean(scheduleEditingPlan);
+ $('schedule-view-heading').textContent=scheduleEditingPlan?'육성 계획':'육성 기록';
+ $('schedule-work-title').textContent='현재 육성';
  $('schedule-plan-edit-bar').hidden=!scheduleEditingPlan;
- $('schedule-reset-footer').hidden=!!scheduleEditingPlan||!visibleToolIds().includes('schedule');
+ $('schedule-reset-footer').hidden=!shouldShowScheduleReset();
+ $('schedule-reset').hidden=!shouldShowScheduleReset();
  $('schedule-panel').classList.toggle('editing-plan',!!scheduleEditingPlan);
  $('schedule-panel').querySelectorAll('[data-schedule-year]').forEach(btn=>{
   const active=btn.dataset.scheduleYear===activeYear;
   btn.classList.toggle('active',active);
   btn.setAttribute('aria-selected',String(active));
  });
+ renderScheduleTrainingLevels();
+ const currentTurn=scheduleCurrentTurn();
  $('schedule-grid').innerHTML=SCHEDULE_YEAR_ORDER.map(year=>{
   const cells=scheduleCurrent.turns[year].map((action,i)=>{
     const source=scheduleCurrent;
    const month=1+Math.floor(i/2),half=i%2===0?'전반':'후반';
+   const globalTurn=scheduleGlobalTurn(year,i);
+   const recorded=!scheduleEditingPlan&&scheduleIsRecorded(year,i);
+   const current=!scheduleEditingPlan&&globalTurn===currentTurn;
+   const future=!scheduleEditingPlan&&!recorded&&globalTurn!==currentTurn;
    const goal=scheduleGoalAt(year,i,source);
-   const selection=source.selectedRaces[year+'-'+i];
-   const selectedRace=!(year==='junior'&&i<=12)&&action==='race'&&selection?scheduleDb.races.find(r=>r.t===scheduleGlobalTurn(year,i)&&(r.n===selection||r.ko===selection)):null;
-   const display=(year==='junior'&&i<=12&&action==='race')?null:(scheduleAvailableActions(source.scenario)[action]||LEGACY_SCHEDULE_ACTIONS[action]||null);
+   // Show the selected plan as a clearly marked preview, never as a recorded action.
+   const pendingPlan=current&&!recorded&&Boolean(action)&&!scheduleGoalRequiresRace(goal);
+   const visibleAction=action;
+   const display=(year==='junior'&&i<=12&&visibleAction==='race')?null:(scheduleAvailableActions(source.scenario)[visibleAction]||LEGACY_SCHEDULE_ACTIONS[visibleAction]||null);
    const seasonal=scheduleIsPrepTurn(year,i);
    const label=display?display.label:'행동 추가';
    const selectedGoal=goal?.o.find(o=>o.rid)||goal?.o[0]||null;
-   const mark=goal?'<span class="schedule-goal-marker" aria-hidden="true">'+(goal.c?'선택 목표':'목표')+'</span>':'';
-   const icon=goal?scheduleBannerHtml(selectedGoal):(selectedRace?scheduleBannerHtml(selectedRace):(display?scheduleActionIcon(display):scheduleActionIcon(null)));
+   const mark=goal?'<span class="schedule-goal-marker" aria-hidden="true">'+(scheduleGoalRequiresRace(goal)?goal.c?'선택 목표':'목표':'기한')+'</span>':'';
+   // All optional race turns use the generic race action icon; only fixed
+   // target races render their database banner.
+   const icon=goal&&scheduleGoalRequiresRace(goal)?scheduleBannerHtml(selectedGoal):scheduleActionIcon(display);
+
    const extras=scheduleOnsenBadges(year,i,source);
    const extraTitle=source.scenario==='onsen'?[...scheduleOnsenEvents(year,i,source).map(k=>SCHEDULE_ONSEN_EVENTS[k]?.label).filter(Boolean),...(scheduleOnsenTicketTurn(year,i,source)===2?['온천 효과 2턴째']:[])].join(' · '):'';
    const goalTitle=goal?' · 목표: '+goal.o.map(scheduleGoalName).join(' / '):'';
-   const raceTitle=selectedRace?' · 출전: '+scheduleRaceName(selectedRace):'';
-   const title=goal?'고정 목표 레이스':label;
+   const raceTitle=''; // Non-goal race names are not shown in cultivation plans.
+   const title=goal&&scheduleGoalRequiresRace(goal)?'고정 목표 레이스':pendingPlan?'계획(미기록): '+label:label;
     
-   return `<button type="button" class="schedule-cell ${action?'filled':''} ${seasonal?'seasonal':''} ${goal?'has-goal locked-goal':''}" data-schedule-year-cell="${year}" data-schedule-turn="${i}" aria-label="${SCHEDULE_YEAR_KO[year]} ${month}월 ${half}: ${escapeHTML(title+goalTitle+raceTitle+(extraTitle?' · '+extraTitle:''))}"><span class="schedule-cell-face">${icon}${mark}${extras}</span><span class="schedule-cell-label">${month}월 ${half}</span></button>`;
+   return `<button type="button" class="schedule-cell ${visibleAction&&!pendingPlan?'filled':''} ${pendingPlan?'pending-plan':''} ${seasonal?'seasonal':''} ${goal?'has-goal'+(scheduleGoalRequiresRace(goal)?' locked-goal':''):''} ${current?'current-turn':''} ${recorded?'recorded-turn':''} ${future?'future-turn':''}" data-schedule-year-cell="${year}" data-schedule-turn="${i}" ${future?'disabled':''} aria-label="${SCHEDULE_YEAR_KO[year]} ${month}월 ${half}: ${escapeHTML(title+goalTitle+raceTitle+(extraTitle?' · '+extraTitle:''))}"><span class="schedule-cell-face">${icon}${mark}${extras}</span><span class="schedule-cell-label">${month}월 ${half}</span></button>`;
   }).join('');
   return `<section class="schedule-year-section ${year===activeYear?'active':''}" aria-label="${SCHEDULE_YEAR_KO[year]} 일정"><h3 class="schedule-year-heading">${SCHEDULE_YEAR_KO[year]}</h3><div class="schedule-year-grid">${cells}</div></section>`;
  }).join('');
+ queueGoalPeriods();
 }
+let goalFrame=0;
+function queueGoalPeriods(){
+ if(goalFrame||$('schedule-panel').hidden)return;
+ goalFrame=requestAnimationFrame(()=>{
+  goalFrame=0;
+  if(!$('schedule-panel').hidden)renderScheduleGoalPeriods();
+ });
+}
+function renderScheduleGoalPeriods(){
+ const root=$('schedule-grid');
+ if(!root)return;
+ root.querySelectorAll('.schedule-goal-period-outline').forEach(node=>node.remove());
+ // Draw one continuous outline for each deadline period within each year.
+ // Row transitions connect at the midpoint of the gap instead of closing each row.
+ for(const period of scheduleNonRaceGoalPeriods(scheduleCurrent)){
+  for(const year of SCHEDULE_YEAR_ORDER){
+   const section=root.querySelector('.schedule-year-section[aria-label="'+SCHEDULE_YEAR_KO[year]+' 일정"]');
+   const grid=section?.querySelector('.schedule-year-grid');
+   if(!grid||getComputedStyle(section).display==='none')continue;
+   const offset=SCHEDULE_YEAR_ORDER.indexOf(year)*24;
+   const first=Math.max(0,period.start-offset-1),last=Math.min(23,period.end-offset-1);
+   if(first>last)continue;
+   const base=grid.getBoundingClientRect(),rows=[];
+   for(let row=Math.floor(first/4);row<=Math.floor(last/4);row++){
+    const lo=Math.max(first,row*4),hi=Math.min(last,row*4+3);
+    const cellA=grid.querySelector('[data-schedule-turn="'+lo+'"]');
+    const cellB=grid.querySelector('[data-schedule-turn="'+hi+'"]');
+    if(!cellA||!cellB)continue;
+    const a=cellA.getBoundingClientRect(),b=cellB.getBoundingClientRect();
+    if(!base.width||!a.width)continue;
+    rows.push({left:a.left-base.left-3,right:b.right-base.left+3,top:a.top-base.top-3,bottom:Math.max(a.bottom,b.bottom)-base.top+3});
+   }
+   if(!rows.length)continue;
+   const ns='http://www.w3.org/2000/svg';
+   const svg=document.createElementNS(ns,'svg');
+   svg.classList.add('schedule-goal-period-outline');
+   svg.setAttribute('aria-hidden','true');
+   svg.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;overflow:visible';
+   svg.setAttribute('viewBox','0 0 '+base.width+' '+base.height);
+   svg.setAttribute('preserveAspectRatio','none');
+   const d=['M',rows[0].left,rows[0].top,'L',rows[0].right,rows[0].top];
+   for(let j=0;j<rows.length;j++){
+    const row=rows[j],next=rows[j+1];
+    if(next){
+     const middle=(row.bottom+next.top)/2;
+     d.push('L',row.right,middle,'L',next.right,middle);
+    }else d.push('L',row.right,row.bottom);
+   }
+   const lastRow=rows[rows.length-1];
+   d.push('L',lastRow.left,lastRow.bottom);
+   for(let j=rows.length-1;j>=0;j--){
+    const row=rows[j],prev=rows[j-1];
+    if(prev){
+     const middle=(prev.bottom+row.top)/2;
+     d.push('L',row.left,middle,'L',prev.left,middle);
+    }else d.push('L',row.left,row.top);
+   }
+   d.push('Z');
+   const shape=document.createElementNS(ns,'path');
+   shape.setAttribute('d',d.join(' '));
+   shape.setAttribute('fill','rgba(231,181,79,.045)');
+   shape.setAttribute('stroke','#e7b54f');
+   shape.setAttribute('stroke-width','2');
+   shape.setAttribute('stroke-linejoin','round');
+   svg.appendChild(shape);
+   const title=document.createElementNS(ns,'title');
+   title.textContent='기간 목표: '+period.label;
+   svg.appendChild(title);
+   grid.append(svg);
+  }
+ }
+}
+window.addEventListener('resize',queueGoalPeriods);
 function closeScheduleDialog(){
  $('schedule-action-backdrop').hidden=true;
- $('schedule-plans-backdrop').hidden=true;
  scheduleTurn=null;
  document.body.classList.remove('schedule-dialog-open');
 }
@@ -612,12 +1025,17 @@ $('schedule-character').addEventListener('change',e=>{
  const next=e.target.value;
  const previous=findScheduleCharacter()?.id||scheduleCurrent.character;
  if(next===previous)return;
+ if(!scheduleEditingPlan&&scheduleCompletedPrefix()>0&&!confirm('육성 캐릭터를 변경하면 현재 스케줄과 진행 기록이 초기화됩니다. 변경할까요?')){
+  e.target.value=previous;
+  return;
+ }
  if(!scheduleEditingPlan&&scheduleActivePlanId&&next!==scheduleActivePlan()?.schedule.character)scheduleSetActivePlan('');
  // Clear only the working schedule. Saved plans and support-event progress remain intact.
  scheduleCurrent.character=next;
+ if(!scheduleEditingPlan)scheduleResetRecordedTurns();
  for(const year of Object.keys(SCHEDULE_YEARS))scheduleCurrent.turns[year]=Array(scheduleSlots(year)).fill(null);
  scheduleCurrent.selectedRaces={};
- scheduleCurrent.scenarioEvents={};
+ scheduleResetScenarioData(scheduleCurrent);
  saveScheduleCurrent();
  renderSchedule();
 });
@@ -633,6 +1051,7 @@ $('schedule-grid').addEventListener('click',e=>{
  const year=btn.dataset.scheduleYearCell;
  if(!Object.hasOwn(SCHEDULE_YEARS,year))return;
  const clickedTurn=Number(btn.dataset.scheduleTurn);
+ if(!scheduleTurnEditable(year,clickedTurn))return toast('현재 턴부터 순서대로 기록해 주세요');
  scheduleCurrent.year=year;
  scheduleTurn=clickedTurn;
  const month=1+Math.floor(scheduleTurn/2);
@@ -641,22 +1060,25 @@ $('schedule-grid').addEventListener('click',e=>{
  const detail=$('schedule-goal-detail');
  detail.hidden=!goal;
  if(goal)detail.innerHTML=scheduleGoalDetailHtml(goal);
- const readOnly=!!goal;
+ const readOnly=scheduleGoalRequiresRace(goal);
  $('schedule-onsen-panel').hidden=scheduleCurrent.scenario!=='onsen'||scheduleGlobalTurn(year,scheduleTurn)<3;
  $('schedule-action-backdrop').querySelector('.schedule-action-modal').classList.toggle('has-scenario',scheduleCurrent.scenario==='onsen'&&scheduleGlobalTurn(year,scheduleTurn)>=3);
  if(scheduleCurrent.scenario==='onsen')renderScheduleOnsenControls(year,scheduleTurn);
  $('schedule-action-title').textContent=(readOnly?'목표 · ':'')+SCHEDULE_YEAR_KO[year]+' '+month+'월 '+(scheduleTurn%2===0?'전반':'후반');
  $('schedule-action-choices').hidden=readOnly;
  $('schedule-race-picker').hidden=readOnly;
- // Goals are fixed, but their turn-free scenario actions must still be resettable.
- $('schedule-action-clear').hidden=readOnly&&scheduleCurrent.scenario==='basic';
+ // Only the latest recorded turn may be reset; all past recorded actions
+ // can still be edited normally. Plan draft editing is unrestricted.
+ $('schedule-action-clear').hidden=!scheduleCanResetTurn(year,scheduleTurn);
+ $('schedule-goal-complete').hidden=scheduleEditingPlan||!readOnly||scheduleGlobalTurn(year,scheduleTurn)!==scheduleCurrentTurn();
  if(readOnly){
   $('schedule-action-choices').replaceChildren();
   openScheduleDialog('schedule-action-backdrop');
   return;
  }
  const r= scheduleRacesAt(year,scheduleTurn);
- $('schedule-race-picker').hidden=!r.length;
+ // Plans no longer select individual races.
+ $('schedule-race-picker').hidden=true;
  const select=$('schedule-race-select');
  select.replaceChildren(new Option('출전할 레이스 선택',''));
  for(let i=0;i<r.length;i++)select.add(new Option(scheduleRaceName(r[i])+' · '+r[i].g+' · '+r[i].m+'m',String(i)));
@@ -665,28 +1087,35 @@ $('schedule-grid').addEventListener('click',e=>{
  select.value=previous>=0?String(previous):'';
  updateSelectedRaceDescription();
  // Keep training in the first row, followed by scenario-specific training, then rest/outing/race.
- const actionOrder=['speed','stamina','power','guts','wisdom','pr','rest','outing','race'];
+ const firstThree=scheduleGlobalTurn(year,scheduleTurn)<=3;
+ const actionOrder=firstThree?['speed','stamina','power','guts','wisdom','pr','island_train','rest','outing','race']:['speed','stamina','power','guts','wisdom','pr','island_train','rest','camp_rest','friend_outing','race','outing'];
  const choices=$('schedule-action-choices');
- choices.classList.toggle('with-sixth-training',Boolean(scheduleAvailableActions(scheduleCurrent.scenario).pr&&scheduleActionUnlocked(scheduleAvailableActions(scheduleCurrent.scenario).pr,year,scheduleTurn)));
+ const extraTraining=scheduleAvailableActions(scheduleCurrent.scenario).pr||scheduleAvailableActions(scheduleCurrent.scenario).island_train;
+  choices.classList.toggle('with-sixth-training',Boolean(extraTraining&&scheduleActionUnlocked(extraTraining,year,scheduleTurn)));
+ choices.classList.toggle('initial-actions',firstThree);
+ choices.classList.toggle('camp-actions',scheduleIsSummerCamp(year,scheduleTurn,scheduleCurrent.scenario));
  choices.replaceChildren(...Object.entries(scheduleAvailableActions(scheduleCurrent.scenario))
-  .filter(([key,action])=>scheduleActionUnlocked(action,year,scheduleTurn)&&!(year==='junior'&&scheduleTurn<=12&&key==='race'))
+  .filter(([key,action])=>scheduleActionVisible(key,action,year,scheduleTurn,scheduleCurrent.scenario))
   .sort(([x],[y])=>(actionOrder.indexOf(x)===-1?99:actionOrder.indexOf(x))-(actionOrder.indexOf(y)===-1?99:actionOrder.indexOf(y)))
   .map(([key,action])=>{
   const b=document.createElement('button');b.type='button';b.dataset.scheduleAction=key;
   b.className='schedule-action-option';
   b.innerHTML=scheduleActionIcon(action);
+  if(scheduleActionDisabled(key,year,scheduleTurn)){b.disabled=true;b.classList.add('unavailable');}
+  if(key==='friend_outing'&&scheduleFriendOutingCount(year,scheduleTurn)>=5){b.disabled=true;b.classList.add('unavailable');}
    b.setAttribute('aria-label',action.label);
    b.title=action.label;
-  if(scheduleCurrent.turns[year][scheduleTurn]===key)b.classList.add('selected');
+  if((scheduleEditingPlan||scheduleIsRecorded(year,scheduleTurn))&&scheduleCurrent.turns[year][scheduleTurn]===key)b.classList.add('selected');
   return b;
  }));
  openScheduleDialog('schedule-action-backdrop');
 });
 function renderScheduleOnsenControls(year,i){
  const events=scheduleOnsenEvents(year,i);
+ const selectedDig=events.find(id=>Object.hasOwn(SCHEDULE_ONSEN_DIGS,id));
  $('schedule-onsen-options').innerHTML=Object.entries(SCHEDULE_ONSEN_DIGS).map(([id,entry])=>{
-  const selected=events.includes(id);
   if(!scheduleOnsenUnlocked(id,year,i))return '';
+  const selected=selectedDig===id;
   return '<button type="button" class="schedule-onsen-option schedule-onsen-dig-choice '+(selected?'selected':'')+'" data-onsen-event="'+id+'" aria-label="'+entry.label+'" title="'+entry.label+'" aria-pressed="'+selected+'">'+scheduleOnsenIconHtml(id)+'</button>';
  }).join('');
  const blocked=scheduleOnsenTicketBlocked(year,i);
@@ -701,7 +1130,7 @@ function renderScheduleOnsenControls(year,i){
 }
 $('schedule-onsen-panel').addEventListener('click',e=>{
  const button=e.target.closest('[data-onsen-event]');
- if(!button||scheduleTurn===null||scheduleCurrent.scenario!=='onsen'||scheduleGlobalTurn(scheduleCurrent.year,scheduleTurn)<3)return;
+ if(!button||scheduleTurn===null||!scheduleTurnEditable(scheduleCurrent.year,scheduleTurn)||scheduleCurrent.scenario!=='onsen'||scheduleGlobalTurn(scheduleCurrent.year,scheduleTurn)<3)return;
  const id=button.dataset.onsenEvent;
  if(!SCHEDULE_ONSEN_EVENT_IDS.includes(id))return;
  const year=scheduleCurrent.year;
@@ -709,15 +1138,26 @@ $('schedule-onsen-panel').addEventListener('click',e=>{
  if(SCHEDULE_ONSEN_TICKET_IDS.includes(id)&&scheduleOnsenTicketBlocked(year,scheduleTurn))return;
  const key=scheduleTurnEventKey(year,scheduleTurn);
  const current=scheduleOnsenEvents(year,scheduleTurn);
- if(!scheduleCurrent.scenarioEvents||typeof scheduleCurrent.scenarioEvents!=='object')scheduleCurrent.scenarioEvents={};
- // Exactly one excavation type per turn; ticket is independent.
- const next=current.includes(id)?current.filter(x=>x!==id):Object.hasOwn(SCHEDULE_ONSEN_DIGS,id)?[...current.filter(x=>!Object.hasOwn(SCHEDULE_ONSEN_DIGS,x)),id]:SCHEDULE_ONSEN_TICKET_IDS.includes(id)?[...current.filter(x=>!SCHEDULE_ONSEN_TICKET_IDS.includes(x)),id]:[...current,id];
- if(next.length)scheduleCurrent.scenarioEvents[key]=next;
- else delete scheduleCurrent.scenarioEvents[key];
+ const onsenData=scheduleEnsureScenarioData(scheduleCurrent,'onsen');
+ let next;
+ if(Object.hasOwn(SCHEDULE_ONSEN_DIGS,id)){
+  // Same icon toggles off, another icon replaces it, without changing other turns.
+  next=current.filter(event=>!Object.hasOwn(SCHEDULE_ONSEN_DIGS,event));
+  if(!current.includes(id))next.push(id);
+ }else{
+  next=current.includes(id)?current.filter(event=>event!==id):
+   [...current.filter(event=>!SCHEDULE_ONSEN_TICKET_IDS.includes(event)),id];
+ }
+ if(next.length)onsenData.events[key]=next;
+ else delete onsenData.events[key];
  saveScheduleCurrent();renderSchedule();renderScheduleOnsenControls(year,scheduleTurn);
 });
 $('schedule-scenario').addEventListener('change',e=>{
  if(!Object.hasOwn(SCHEDULE_SCENARIO_ACTIONS,e.target.value))return;
+ if(!scheduleEditingPlan&&scheduleCompletedPrefix()>0&&!confirm('육성 시나리오를 변경하면 현재 육성의 시나리오 설정이 변경됩니다. 계속할까요?')){
+  e.target.value=scheduleCurrent.scenario;
+  return;
+ }
  scheduleCurrent.scenario=e.target.value;
  if(!scheduleEditingPlan&&scheduleActivePlanId&&e.target.value!==scheduleActivePlan()?.schedule.scenario)scheduleSetActivePlan('');
  saveScheduleCurrent();renderSchedule();
@@ -729,97 +1169,199 @@ function updateSelectedRaceDescription(){
 }
 $('schedule-race-select').addEventListener('change',updateSelectedRaceDescription);
 $('schedule-race-apply').addEventListener('click',()=>{
- if(scheduleTurn===null||scheduleIsLockedGoal(scheduleCurrent.year,scheduleTurn)||(scheduleCurrent.year==='junior'&&scheduleTurn<=12)||$('schedule-race-select').value==='')return toast('레이스를 먼저 선택하세요');
+ if(scheduleTurn===null||!scheduleTurnEditable(scheduleCurrent.year,scheduleTurn)||scheduleIsLockedGoal(scheduleCurrent.year,scheduleTurn)||(scheduleCurrent.year==='junior'&&scheduleTurn<=12)||$('schedule-race-select').value==='')return toast('레이스를 먼저 선택하세요');
  const race=scheduleRacesAt(scheduleCurrent.year,scheduleTurn)[Number($('schedule-race-select').value)];
  if(!race)return;
  scheduleCurrent.turns[scheduleCurrent.year][scheduleTurn]='race';
  scheduleCurrent.selectedRaces[scheduleCurrent.year+'-'+scheduleTurn]=race.n;
+ scheduleCompleteTurn(scheduleCurrent.year,scheduleTurn);
  saveScheduleCurrent();closeScheduleDialog();renderSchedule();
 });
 $('schedule-action-choices').addEventListener('click',e=>{
  const btn=e.target.closest('[data-schedule-action]');
- if(!btn||scheduleTurn===null||scheduleIsLockedGoal(scheduleCurrent.year,scheduleTurn)||(scheduleCurrent.year==='junior'&&scheduleTurn<=12&&btn.dataset.scheduleAction==='race')||!Object.hasOwn(scheduleAvailableActions(scheduleCurrent.scenario),btn.dataset.scheduleAction)||!scheduleActionUnlocked(scheduleAvailableActions(scheduleCurrent.scenario)[btn.dataset.scheduleAction],scheduleCurrent.year,scheduleTurn))return;
+ const key=btn?.dataset.scheduleAction;
+ const action=scheduleAvailableActions(scheduleCurrent.scenario)[key];
+ if(!btn||btn.disabled||scheduleTurn===null||!scheduleTurnEditable(scheduleCurrent.year,scheduleTurn)||scheduleIsLockedGoal(scheduleCurrent.year,scheduleTurn)||!action||!scheduleActionVisible(key,action,scheduleCurrent.year,scheduleTurn,scheduleCurrent.scenario)||scheduleActionDisabled(key,scheduleCurrent.year,scheduleTurn))return;
+ if(key==='friend_outing'&&scheduleFriendOutingCount(scheduleCurrent.year,scheduleTurn)>=5)return toast('친구 외출은 최대 5회까지 기록할 수 있습니다');
+ // Race is a generic selectable action when authoring a plan.
+ const wasRecorded=scheduleIsRecorded(scheduleCurrent.year,scheduleTurn);
+ const previousAction=scheduleCurrent.turns[scheduleCurrent.year][scheduleTurn];
  scheduleCurrent.turns[scheduleCurrent.year][scheduleTurn]=btn.dataset.scheduleAction;
- if(btn.dataset.scheduleAction!=='race')delete scheduleCurrent.selectedRaces[scheduleCurrent.year+'-'+scheduleTurn];
+ counterSyncFriendOuting(scheduleCurrent.year,scheduleTurn,previousAction,btn.dataset.scheduleAction,wasRecorded);
+ delete scheduleCurrent.selectedRaces[scheduleCurrent.year+'-'+scheduleTurn];
+ scheduleCompleteTurn(scheduleCurrent.year,scheduleTurn);
  saveScheduleCurrent();closeScheduleDialog();renderSchedule();
+});
+$('schedule-goal-complete').addEventListener('click',()=>{
+ if(scheduleTurn===null||scheduleEditingPlan||!scheduleIsLockedGoal(scheduleCurrent.year,scheduleTurn))return;
+ if(scheduleGlobalTurn(scheduleCurrent.year,scheduleTurn)!==scheduleCurrentTurn())return;
+ scheduleCompleteTurn(scheduleCurrent.year,scheduleTurn);
+ closeScheduleDialog();renderSchedule();
 });
 $('schedule-action-clear').addEventListener('click',()=>{
  if(scheduleTurn===null)return;
  const year=scheduleCurrent.year;
- const key=scheduleTurnEventKey(year,scheduleTurn);
- // Keep the character's fixed goal. Clear all editable main and scenario actions.
- if(!scheduleIsLockedGoal(year,scheduleTurn)){
-  const baseline=scheduleActivePlan()?.schedule;
-  scheduleCurrent.turns[year][scheduleTurn]=baseline?.turns[year]?.[scheduleTurn]||null;
-  if(baseline?.selectedRaces?.[key])scheduleCurrent.selectedRaces[key]=baseline.selectedRaces[key];
+ const index=scheduleTurn;
+ if(!scheduleCanResetTurn(year,index))return;
+ const turn=scheduleGlobalTurn(year,index);
+ const key=scheduleTurnEventKey(year,index);
+ if(!scheduleEditingPlan&&scheduleRecordedTurns[turn-1]){
+  // Undo only this turn's actual recording; do not alter any saved plan.
+  counterUnlinkFriendOuting(year,index);
+  scheduleRecordedTurns[turn-1]=false;
+  scheduleSaveRecordedTurns();
+ }
+ // In plan editing, clear only the edited draft; in recording mode, restore
+ // exactly the selected plan's original entries for this particular turn.
+ const initial=!scheduleEditingPlan?scheduleActivePlan()?.schedule:null;
+ if(!scheduleIsLockedGoal(year,index)){
+  scheduleCurrent.turns[year][index]=initial?.turns?.[year]?.[index]||null;
+  if(initial?.selectedRaces?.[key])scheduleCurrent.selectedRaces[key]=initial.selectedRaces[key];
   else delete scheduleCurrent.selectedRaces[key];
  }
- const initialEvents=scheduleActivePlan()?.schedule.scenarioEvents?.[key];
- if(Array.isArray(initialEvents)&&initialEvents.length)scheduleCurrent.scenarioEvents[key]=[...initialEvents];
- else delete scheduleCurrent.scenarioEvents[key];
- saveScheduleCurrent();closeScheduleDialog();renderSchedule();
+ // Fixed goal is never deleted, but scenario-side turn events still reset.
+ const originalEvents=initial? [...scheduleScenarioTurnEvents(initial,'onsen',year,index)]:[];
+ const currentEvents=scheduleOnsenData(scheduleCurrent).events;
+ if(originalEvents.length)scheduleEnsureScenarioData(scheduleCurrent,'onsen').events[key]=originalEvents;
+ else if(currentEvents)delete currentEvents[key];
+ saveScheduleCurrent();
+ closeScheduleDialog();
+ renderSchedule();
 });
-function renderSchedulePlans(){
- const root=$('schedule-plan-list');
- if(!schedulePlans.length){
-  root.innerHTML='<p class="schedule-plans-empty"></p>';
-  root.querySelector('.schedule-plans-empty').textContent=uiText('plans.empty');
+let planPreviewId='';
+let planPreviewYear='junior';
+function renderPlanPreview(){
+ const root=$('plan-preview');
+ if(!root)return;
+ const plan=schedulePlans.find(p=>p.id===planPreviewId);
+ if(!plan){
+  root.innerHTML='<p class="plan-preview-placeholder">계획 항목을 클릭하면 여기에 일정이 표시됩니다.</p>';
   return;
  }
- root.innerHTML=schedulePlans.map((p,i)=>`<div class="schedule-plan-row"><div class="schedule-plan-name"><strong>${escapeHTML(p.name)}</strong><small>${escapeHTML(scheduleCharacterLabel(p.schedule.character))}${p.id===scheduleActivePlanId?' · 육성 초기 상태로 지정됨':''}</small></div><div class="schedule-plan-actions"><button type="button" data-plan-use="${i}">${p.id===scheduleActivePlanId?'초기 계획 해제':'초기 상태로 지정'}</button><button type="button" data-plan-edit="${i}">계획 편집</button><button type="button" data-plan-rename="${i}">이름</button><button type="button" data-plan-delete="${i}">삭제</button></div></div>`).join('');
+ const source=plan.schedule;
+ const sections=SCHEDULE_YEAR_ORDER.map(year=>{
+  const cells=source.turns[year].map((action,i)=>{
+   const goal=scheduleGoalAt(year,i,source);
+   // Non-goal race selection is intentionally unspecified in cultivation plans.
+   const info=scheduleAvailableActions(source.scenario)[action]||LEGACY_SCHEDULE_ACTIONS[action]||null;
+   const selectedGoal=goal?.o.find(o=>o.rid)||goal?.o[0]||null;
+   const icon=goal&&scheduleGoalRequiresRace(goal)?scheduleBannerHtml(selectedGoal):scheduleActionIcon(info);
+   const marker=goal?'<span class="schedule-goal-marker" aria-hidden="true">'+(scheduleGoalRequiresRace(goal)?goal.c?'선택 목표':'목표':'기한')+'</span>':'';
+   const badges=scheduleOnsenBadges(year,i,source);
+   const seasonal=scheduleIsPrepTurn(year,i);
+   const month=1+Math.floor(i/2),half=i%2===0?'전반':'후반';
+   const title=goal?'목표: '+goal.o.map(scheduleGoalName).join(' / '):info?.label||'미지정';
+   return '<div class="plan-preview-cell schedule-cell '+(action?'filled ':'')+(goal?'has-goal'+(scheduleGoalRequiresRace(goal)?' locked-goal':'')+' ':'')+(seasonal?'seasonal':'')+'" title="'+escapeHTML(SCHEDULE_YEAR_KO[year]+' '+month+'월 '+half+' · '+title)+'"><div class="plan-preview-face schedule-cell-face">'+icon+marker+badges+'</div><small class="schedule-cell-label">'+month+'월 '+half+'</small></div>';
+  }).join('');
+  return '<section class="plan-preview-year"><h4>'+SCHEDULE_YEAR_KO[year]+'</h4><div class="plan-preview-cells">'+cells+'</div></section>';
+ }).join('');
+ const tabs='<div class="plan-preview-year-tabs" role="tablist" aria-label="미리보기 연도">'
+  +SCHEDULE_YEAR_ORDER.map(year=>'<button type="button" role="tab" data-plan-preview-year="'+year+'" aria-selected="'+(planPreviewYear===year)+'" class="'+(planPreviewYear===year?'active':'')+'">'+SCHEDULE_YEAR_KO[year]+'</button>').join('')
+  +'</div>';
+ root.innerHTML='<div class="plan-preview-title"><strong>'+escapeHTML(plan.name)+'</strong><small>'+escapeHTML(scheduleCharacterLabel(source.character))+' · '+escapeHTML(scheduleScenarioLabel(source.scenario))+'</small></div>'+tabs+'<div class="plan-preview-years" data-active-preview-year="'+planPreviewYear+'">'+sections+'</div>';
 }
+function renderPlanPanel(){
+ const root=$('plan-quick-list');
+ if(!root)return;
+ $('plan-count').textContent=schedulePlans.length+'개 저장';
+ if(!schedulePlans.some(p=>p.id===planPreviewId))planPreviewId='';
+ if(!schedulePlans.length){
+  root.innerHTML='<p class="schedule-plans-empty">저장된 계획이 없습니다. 새 계획을 작성해 주세요.</p>';
+  renderPlanPreview();return;
+ }
+ root.innerHTML=schedulePlans.map((p,i)=>'<div class="plan-library-row '+(p.id===scheduleActivePlanId?'selected-plan ':'')+(p.id===planPreviewId?'previewed-plan':'')+'" data-plan-preview="'+i+'" tabindex="0" role="group" aria-label="'+escapeHTML(p.name)+' 계획 항목. 클릭하여 미리보기"><div class="plan-library-details"><strong>'+escapeHTML(p.name)+'</strong><small>'+escapeHTML(scheduleCharacterLabel(p.schedule.character))+'</small><small class="plan-scenario-line">'+escapeHTML(scheduleScenarioLabel(p.schedule.scenario))+'</small></div><div class="schedule-plan-actions"><button type="button" data-plan-use="'+i+'" aria-pressed="'+(p.id===scheduleActivePlanId)+'">'+(p.id===scheduleActivePlanId?'선택 해제':'선택')+'</button><button type="button" data-plan-edit="'+i+'">편집</button><button type="button" data-plan-delete="'+i+'">삭제</button></div></div>').join('');
+ renderPlanPreview();
+}
+$('plan-preview').addEventListener('click',e=>{
+ const btn=e.target.closest('[data-plan-preview-year]');
+ if(!btn)return;
+ const year=btn.dataset.planPreviewYear;
+ if(!SCHEDULE_YEAR_ORDER.includes(year))return;
+ planPreviewYear=year;
+ const years=$('plan-preview').querySelector('.plan-preview-years');
+ if(years)years.dataset.activePreviewYear=year;
+ $('plan-preview').querySelectorAll('[data-plan-preview-year]').forEach(tab=>{
+  const active=tab.dataset.planPreviewYear===year;
+  tab.classList.toggle('active',active);
+  tab.setAttribute('aria-selected',String(active));
+ });
+});
+$('plan-create-new').addEventListener('click',()=>scheduleBeginPlanEdit(null));
+function scheduleRecordPlanName(date=new Date()){
+ // Stable Korean-local timestamp: 육성기록_yymmdd_hhmmss
+ const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{
+  timeZone:'Asia/Seoul',year:'2-digit',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+ }).formatToParts(date).filter(part=>part.type!=='literal').map(part=>[part.type,part.value]));
+ return '육성기록_'+parts.year+parts.month+parts.day+'_'+parts.hour+parts.minute+parts.second;
+}
+$('schedule-save-as-plan').addEventListener('click',()=>{
+ if(scheduleEditingPlan)return;
+ if(!scheduleRecordedTurns.some(Boolean))return toast('저장할 육성 기록이 없습니다');
+ const snapshot=scheduleRecordedPlanSnapshot();
+ scheduleBeginPlanEdit(null,snapshot);
+ $('schedule-plan-name').value=scheduleRecordPlanName();
+ $('schedule-plan-name').dispatchEvent(new Event('input',{bubbles:true}));
+ $('schedule-plan-name').focus();
+});
+$('schedule-plan-name').addEventListener('input',e=>{
+ if(!scheduleEditingPlan)return;
+ scheduleEditingPlan.name=e.target.value;
+ $('schedule-plan-caption').textContent=e.target.value.trim()||'새 계획';
+});
 $('schedule-plan-edit-save').addEventListener('click',()=>scheduleFinishPlanEdit(true));
 $('schedule-plan-edit-cancel').addEventListener('click',()=>scheduleFinishPlanEdit(false));
-$('schedule-plans-open').addEventListener('click',()=>{if(scheduleEditingPlan)return toast('계획 편집을 저장하거나 취소해 주세요');renderSchedulePlans();openScheduleDialog('schedule-plans-backdrop')});
-$('schedule-plan-new').addEventListener('click',()=>scheduleBeginPlanEdit(null));
-$('schedule-plan-save').addEventListener('click',()=>{
- const raw=prompt('저장할 계획의 이름을 입력하세요.');
- if(raw===null)return;
- const name=raw.trim().slice(0,80);
- if(!name)return toast('계획 이름을 입력해 주세요');
- if(schedulePlans.length>=50)return toast('계획은 최대 50개까지 저장할 수 있습니다');
- const next={id:String(Date.now())+'-'+String(Math.random()).slice(2),name,schedule:normalizeSchedule(scheduleCurrent)};
- schedulePlans.push(next);
- if(!saveSchedulePlans()){schedulePlans.pop();return}
- renderSchedulePlans();toast('현재 육성 기록을 별도 계획으로 저장했습니다');
-});
-$('schedule-plan-list').addEventListener('click',e=>{
- const btn=e.target.closest('button');
- if(!btn)return;
+$('plan-quick-list').addEventListener('click',e=>{
+ const row=e.target.closest('.plan-library-row[data-plan-preview]');
+ if(!row)return;
+ const btn=e.target.closest('button[data-plan-use],button[data-plan-edit],button[data-plan-delete]');
+ if(!btn){
+  const entry=schedulePlans[Number(row.dataset.planPreview)];
+  if(entry){planPreviewId=entry.id;renderPlanPanel();}
+  return;
+ }
  const match=Object.keys(btn.dataset).find(k=>k.startsWith('plan'));
  if(!match)return;
  const index=Number(btn.dataset[match]),entry=schedulePlans[index];
  if(!entry)return;
  if(match==='planUse'){
   if(entry.id===scheduleActivePlanId){
-   scheduleSetActivePlan('');renderSchedulePlans();renderSchedule();toast('초기 계획 지정을 해제했습니다. 현재 기록은 유지됩니다.');return;
+   scheduleSetActivePlan('');
+   scheduleApplyPlanToUnrecordedTurns(null);
+   renderSchedule();
+   toast('계획 선택을 해제했습니다. 기록 완료된 턴은 유지됩니다.');return;
   }
-  if(scheduleHasRunData(scheduleCurrent)&&!confirm('현재 육성 기록을 이 계획의 초기 상태로 교체할까요?\n\n기존 육성 기록은 사라지지만 저장된 계획은 변경되지 않습니다.'))return;
   scheduleSetActivePlan(entry.id);
-  scheduleCurrent=scheduleInitialRun();
-  saveScheduleCurrent();renderSchedule();closeScheduleDialog();toast('계획을 육성 초기 상태로 지정했습니다');
+  scheduleApplyPlanToUnrecordedTurns(entry.schedule);
+  renderSchedule();
+  toast('선택한 계획을 미기록 턴에 적용했습니다. 기존 기록은 유지됩니다.');
  }else if(match==='planEdit'){
   scheduleBeginPlanEdit(entry);
- }else if(match==='planRename'){
-  const raw=prompt('새 이름을 입력하세요.',entry.name);
-  if(raw===null||!raw.trim())return;
-  const previous=entry.name;entry.name=raw.trim().slice(0,80);
-  if(!saveSchedulePlans()){entry.name=previous;return}
-  renderSchedulePlans();renderSchedule();
  }else if(match==='planDelete'){
   if(!confirm(entry.name+' 계획을 삭제할까요?'))return;
   const removed=schedulePlans.splice(index,1);
   if(!saveSchedulePlans()){schedulePlans.splice(index,0,removed[0]);return}
-  if(entry.id===scheduleActivePlanId)scheduleSetActivePlan('');
-  renderSchedulePlans();renderSchedule();toast('계획을 삭제했습니다');
+  if(entry.id===scheduleActivePlanId){
+   scheduleSetActivePlan('');
+   scheduleApplyPlanToUnrecordedTurns(null);
+  }
+  renderSchedule();toast('계획을 삭제했습니다');
  }
 });
+$('plan-quick-list').addEventListener('keydown',e=>{
+ if((e.key!=='Enter'&&e.key!==' ')||e.target.closest('button'))return;
+ const row=e.target.closest('.plan-library-row[data-plan-preview]');
+ if(!row)return;
+ e.preventDefault();
+ const index=Number(row.dataset.planPreview),entry=schedulePlans[index];
+ if(entry){planPreviewId=entry.id;renderPlanPanel();$('plan-quick-list').querySelector('[data-plan-preview="'+index+'"]')?.focus();}
+});
 document.querySelectorAll('[data-schedule-close]').forEach(btn=>btn.addEventListener('click',closeScheduleDialog));
-['schedule-action-backdrop','schedule-plans-backdrop'].forEach(id=>{
+['schedule-action-backdrop'].forEach(id=>{
  $(id).addEventListener('click',e=>{if(e.target===$(id))closeScheduleDialog()});
 });
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&(!$('schedule-action-backdrop').hidden||!$('schedule-plans-backdrop').hidden)){
+ if(e.key==='Escape'&&!$('schedule-action-backdrop').hidden){
   e.preventDefault();closeScheduleDialog();
  }
 });
@@ -843,6 +1385,7 @@ function switchServer(next){
  schedulePlans=readSchedulePlans();
  scheduleEditingPlan=null;scheduleRunBeforeEdit=null;
  try{scheduleActivePlanId=localStorage.getItem(scheduleKey('active-plan'))||''}catch(e){scheduleActivePlanId=''}
+ scheduleRecordedTurns=scheduleReadRecordedTurns();
  scheduleMigratePreviousGuide();
  $('scenario').value=state.scenario||'';
  renderSchedule();
@@ -852,13 +1395,58 @@ function switchServer(next){
 $('server-mode').value=serverMode;
 $('server-mode').addEventListener('change',e=>switchServer(e.target.value));
 // Compare ISO release dates in Korean local time; missing dates mean not released.
+const koreaDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
 function koreaDate(){
- return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ return koreaDay.format(new Date());
 }
-function visibleCard(c){
- return serverMode==='jp'||(typeof c.releaseKo==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(c.releaseKo)&&c.releaseKo<=koreaDate());
+function visibleCard(c,today=koreaDate()){
+ return serverMode==='jp'||(typeof c.releaseKo==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(c.releaseKo)&&c.releaseKo<=today);
 }
-function findCard(id){return cards.find(c=>String(c.id)===String(id))}
+const cardsById=new Map();
+function findCard(id){return cardsById.get(Number(id))}
+// A confirmed friend outing counts as one sequential event on the equipped friend support.
+function friendOutingCounterSlot(){
+ const candidates=state.slots.map((slot,i)=>({slot,i})).filter(({slot})=>slot.id!=null&&category(findCard(slot.id))==='friend');
+ return candidates.find(({i})=>i===5)||candidates[0]||null;
+}
+function counterUnlinkFriendOuting(year,i){
+ const key=scheduleTurnEventKey(year,i),link=state.friendOutingLinks?.[key];
+ if(!link)return;
+ const slot=state.slots[link.slot];
+ if(slot&&String(slot.id)===String(link.cardId)&&slot.step>0){
+  slot.step-=1;
+  updateEvents(link.slot);
+ }
+ delete state.friendOutingLinks[key];
+ save();
+}
+function counterLinkFriendOuting(year,i){
+ const key=scheduleTurnEventKey(year,i);
+ if(state.friendOutingLinks?.[key])return;
+ const picked=friendOutingCounterSlot();
+ if(!picked||picked.slot.step>=5)return;
+ picked.slot.step+=1;
+ state.friendOutingLinks[key]={slot:picked.i,cardId:String(picked.slot.id)};
+ updateEvents(picked.i);
+ save();
+}
+function counterSyncFriendOuting(year,i,oldAction,newAction,wasRecorded){
+ if(scheduleEditingPlan)return;
+ if(oldAction==='friend_outing'&&newAction!=='friend_outing')counterUnlinkFriendOuting(year,i);
+ if(newAction==='friend_outing'&&(!wasRecorded||oldAction!=='friend_outing'))counterLinkFriendOuting(year,i);
+}
+function counterClearFriendOutingLinks(){
+ for(const key of Object.keys(state.friendOutingLinks||{})){
+  const m=/^(junior|classic|senior)-(\d+)$/.exec(key);
+  if(m)counterUnlinkFriendOuting(m[1],Number(m[2]));
+  else delete state.friendOutingLinks[key];
+ }
+ save();
+}
+function counterForgetLinksForSlot(index){
+ for(const [key,link] of Object.entries(state.friendOutingLinks||{}))
+  if(link?.slot===index)delete state.friendOutingLinks[key];
+}
 function category(c){return c?.type==='친구'?'friend':c?.type==='그룹'?'group':'normal'}
 function countFor(slot,c){return category(c)==='friend'?5:category(c)==='group'?slot.groupCount:3}
 const TYPE_ICONS={스피드:'speed',스태미나:'stamina',파워:'power',근성:'guts',지능:'wisdom',친구:'friend',그룹:'group'};
@@ -866,6 +1454,7 @@ function slotRender(i){const s=state.slots[i],c=findCard(s.id),n=countFor(s,c),k
 // External URL metadata, not image files, is published with the site.
 const wikiLookups = new Map();
 const photoVersions = Array(6).fill(0);
+let imageIndexReady=false;
 function validRemoteURL(url){
  try{return typeof url==='string'&&new URL(url).protocol==='https:'}catch{return false}
 }
@@ -912,11 +1501,18 @@ async function renderPhoto(i){
   return token===photoVersions[i]&&String(state.slots[i]?.id)===id&&box.isConnected;
  }
  let src=remoteImages[id];
- if(!validRemoteURL(src))src=await lookupWikiImage(id);
+ if(!validRemoteURL(src)){
+  // The indexed URL may arrive shortly; avoid unnecessary slow wiki API requests.
+  if(!imageIndexReady)return;
+  src=await lookupWikiImage(id);
+ }
  if(!stillCurrent()||!validRemoteURL(src))return;
  const img=document.createElement('img');
  img.className='portrait';img.id='photo-'+i;img.alt=cardLabel(card);
  img.referrerPolicy='no-referrer';
+ img.loading='eager';
+ img.decoding='async';
+ img.dataset.cardId=id;
  img.onerror=()=>{
   if(img.isConnected){
    const placeholder=document.createElement('div');
@@ -928,23 +1524,25 @@ async function renderPhoto(i){
  img.src=src;
  if(stillCurrent())box.replaceWith(img);
 }
-async function loadRemoteImageIndex(){
- try{
-  const response=await fetch('./data/image_sources.json',{cache:'no-store'});
-  if(!response.ok)throw Error('Image URL index missing');
-  const index=await response.json();
-  if(index&&typeof index.images==='object'&&!Array.isArray(index.images))
-   remoteImages=index.images;
-  if(!$('card-picker').hidden)pickerRender();
- }catch(e){console.debug('Using on-demand wiki image lookup',e)}
- state.slots.forEach((_,i)=>{
-  const box=$('photo-'+i);
-  if(box&&box.classList.contains('placeholder'))renderPhoto(i);
- });
-}
-loadRemoteImageIndex();
 
-function render(){const target=$('slots');target.replaceChildren(...state.slots.map((_,i)=>slotRender(i)));state.slots.forEach((_,i)=>renderPhoto(i));save()}
+function render(persist=true){
+ const target=$('slots');
+ // Keep image nodes already attached to this card. Recreating them causes
+ // unnecessary requests to the external thumbnail service on every refresh.
+ const existing=state.slots.map((slot,i)=>{
+  const photo=$('photo-'+i);
+  return photo?.tagName==='IMG'&&String(photo.dataset.cardId)===String(slot.id)?photo:null;
+ });
+ target.replaceChildren(...state.slots.map((_,i)=>slotRender(i)));
+ state.slots.forEach((_,i)=>{
+  const photo=existing[i],placeholder=$('photo-'+i);
+  if(photo&&placeholder){
+   photoVersions[i]++; // invalidate any old pending image lookup
+   placeholder.replaceWith(photo);
+  }else renderPhoto(i);
+ });
+ if(persist)save();
+}
 function updateEvents(i){const s=state.slots[i];document.querySelectorAll('[data-step]').forEach(b=>{const [slot,n]=b.dataset.step.split(':').map(Number);if(slot!==i)return;const on=s.step>=n;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))});document.querySelectorAll('[data-random]').forEach(b=>{const [slot,n]=b.dataset.random.split(':').map(Number);if(slot!==i)return;const on=!!s.random[n];b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))})}
 // Image gallery card picker: uses the existing card DB and external thumbnail index.
 const PICKER_PAGE_SIZE=20;
@@ -958,6 +1556,7 @@ function pickerClose(){
  $('card-picker').hidden=true;
  document.body.classList.remove('picker-open');
  pickerSlot=null;
+ $('picker-title').textContent='서포트 카드 선택';
  if(pickerPreviousFocus&&pickerPreviousFocus.isConnected)pickerPreviousFocus.focus();
  pickerPreviousFocus=null;
 }
@@ -972,8 +1571,9 @@ function pickerOpen(i){
  $('picker-close').focus();
 }
 function pickerFiltered(){
+ const today=koreaDate();
  return cards.filter(c=>{
-  if(!visibleCard(c))return false;
+  if(!visibleCard(c,today))return false;
   if(pickerType!=='전체'&&c.type!==pickerType)return false;
   if(c.rarity!==pickerRarity)return false;
   return true;
@@ -994,7 +1594,7 @@ function pickerRender(){
   const src=remoteImages[String(c.id)],name=escapeHTML(cardLabel(c));
   const image=validRemoteURL(src)?
    `<img src="${escapeHTML(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:
-   '<span class="picker-noimage">이미지 없음</span>';
+   '<span class="picker-noimage">'+name+'</span>';
   return `<button type="button" class="picker-card" data-picker-card="${c.id}" title="${name}" aria-label="${escapeHTML(c.rarity)} ${escapeHTML(c.type)} ${name}">${image}</button>`;
  }).join(''):'<div class="picker-empty">검색 조건에 맞는 카드가 없습니다.</div>';
  const pager=$('picker-pager');
@@ -1016,14 +1616,23 @@ $('picker-pager').addEventListener('click',e=>{
  const b=e.target.closest('[data-picker-page]');if(!b||b.disabled)return;
  pickerPage=Number(b.dataset.pickerPage);pickerRender();
 });
+$('picker-grid').addEventListener('error',e=>{
+ if(e.target.tagName!=='IMG')return;
+ const fallback=document.createElement('span');
+ fallback.className='picker-noimage';
+ fallback.textContent=e.target.closest('button').title;
+ e.target.replaceWith(fallback);
+},true);
 $('picker-grid').addEventListener('click',e=>{
  const b=e.target.closest('[data-picker-card]');if(!b||pickerSlot===null)return;
  const c=findCard(b.dataset.pickerCard);if(!c||!visibleCard(c))return;
+ counterForgetLinksForSlot(pickerSlot);
  state.slots[pickerSlot]={id:c.id,step:0,random:[false,false],groupCount:3};
  pickerClose();render();
 });
 $('picker-clear').addEventListener('click',()=>{
  if(pickerSlot===null)return;
+ counterForgetLinksForSlot(pickerSlot);
  state.slots[pickerSlot]={id:null,step:0,random:[false,false],groupCount:3};
  pickerClose();
  render();
@@ -1052,8 +1661,67 @@ $('slots').addEventListener('change',e=>{
 });
 $('slots').addEventListener('click',async e=>{const t=e.target.closest('button');if(!t)return;let i,j;if(t.dataset.openPicker!==undefined){pickerOpen(Number(t.dataset.openPicker))}else if(t.dataset.step){[i,j]=t.dataset.step.split(':').map(Number);const s=state.slots[i];s.step=s.step>=j?j-1:j;updateEvents(i);save()}else if(t.dataset.random){[i,j]=t.dataset.random.split(':').map(Number);state.slots[i].random[j]=!state.slots[i].random[j];updateEvents(i);save()}});
 $('scenario').value=state.scenario||'';$('scenario').addEventListener('input',e=>{state.scenario=e.target.value;save()});
+initSettings();
 initWorkspace();
 applyUiTexts();
 renderSchedule();
 loadScheduleDatabase();
-fetch('./data/support_cards.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('DB HTTP '+r.status);return r.json()}).then(d=>{cards=d;render()}).catch(err=>{toast('DB를 읽지 못했습니다. 웹 서버에서 실행하세요.');console.error(err)});
+
+// Pages may lag behind bot commits. Check the repository on Pages as well.
+const catalogInterval=60*60*1000;
+let catalogBusy=false,lastCatalogCheck=0,catalogSignature='';
+async function catalogJSON(url){
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),10000);
+ try{
+  const response=await fetch(url,{cache:'no-cache',signal:controller.signal,credentials:'omit'});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  return await response.json();
+ }finally{clearTimeout(timeout)}
+}
+async function readCatalog(base){
+ const [list,index]=await Promise.all([
+  catalogJSON(base+'support_cards.json'),
+  catalogJSON(base+'image_sources.json').catch(()=>null)
+ ]);
+ if(!Array.isArray(list)||!list.length||!list.every(c=>Number.isSafeInteger(c?.id)&&c.id>0&&c.typeRaw&&c.rarity&&c.nameKo))
+  throw Error('잘못된 서포트 카드 목록');
+ const ids=new Set(list.map(c=>c.id));
+ if(ids.size!==list.length||cards.some(c=>!ids.has(c.id)))throw Error('카드 ID 중복 또는 누락');
+ const images={};
+ for(const {id} of list){
+  const url=index?.images?.[id];
+  images[id]=validRemoteURL(url)?url:remoteImages[id]||'https://umamusu.wiki/w/thumb.php?f=Support_Card_'+id+'.png&width=180';
+ }
+ const signature=JSON.stringify([list,images]);
+ if(signature===catalogSignature)return;
+ catalogSignature=signature;
+ cards=list;
+ cardsById.clear();
+ for(const card of list)cardsById.set(card.id,card);
+ remoteImages=images;
+ imageIndexReady=true;
+ render(false);
+ pickerRender();
+}
+async function refreshCatalog(){
+ if(catalogBusy||(cards.length&&document.hidden))return;
+ catalogBusy=true;
+ const pages=location.hostname==='doksun.github.io';
+ let ok=false;
+ try{
+  const sources=pages?['https://raw.githubusercontent.com/DokSun/umamemo/main/data/','./data/']:['./data/'];
+  for(const base of sources){
+   try{await readCatalog(base);ok=true;break}
+   catch(e){console.warn('카드 목록 확인 실패',e)}
+  }
+  if(!cards.length)toast('카드 목록을 불러오지 못했습니다. 자동으로 다시 시도합니다.');
+  if(ok)lastCatalogCheck=Date.now();
+ }finally{catalogBusy=false}
+}
+function checkCatalog(){
+ if(Date.now()-lastCatalogCheck>=catalogInterval)refreshCatalog();
+}
+document.addEventListener('visibilitychange',checkCatalog);
+setInterval(checkCatalog,60000);
+refreshCatalog();

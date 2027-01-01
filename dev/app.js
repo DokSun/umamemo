@@ -100,6 +100,7 @@ function applyLayout(){
   btn.setAttribute('aria-current',active?'true':'false');
  });
  renderResetActions();
+ if(ids.includes('schedule'))queueGoalPeriods();
  saveLayout();
 }
 function resetTargets(button){
@@ -221,6 +222,7 @@ function initWorkspace(){
   if(layout.mode==='split'&&btn.dataset.tool==='counter')layout.mode='single';
   layout.tool=btn.dataset.tool;
   applyLayout();
+  renderSchedule();
   toggleToolMenu(false);
  });
  $('split-toggle').addEventListener('change',e=>{
@@ -283,7 +285,22 @@ let scheduleDb={characters:[],races:[]};
 const SCHEDULE_YEAR_ORDER=['junior','classic','senior'];
 const SCHEDULE_YEAR_KO={junior:'주니어',classic:'클래식',senior:'시니어'};
 function scheduleGlobalTurn(year,halfMonthIndex){return SCHEDULE_YEAR_ORDER.indexOf(year)*24+halfMonthIndex+1}
-function findScheduleCharacter(value=scheduleCurrent.character){return scheduleDb.characters.find(c=>c.id===value||c.ko===value||c.en===value||c.legacyIds?.includes(value))}
+const characterIndex=new Map(),racesByTurn=new Map();
+function indexSchedule(){
+ characterIndex.clear();racesByTurn.clear();
+ for(const ch of scheduleDb.characters){
+  for(const key of [ch.id,ch.ko,ch.en,...(ch.legacyIds||[])])
+   if(key&&!characterIndex.has(key))characterIndex.set(key,ch);
+ }
+ for(const race of scheduleDb.races){
+  if(!racesByTurn.has(race.t))racesByTurn.set(race.t,[]);
+  racesByTurn.get(race.t).push(race);
+ }
+ for(const races of racesByTurn.values())races.sort((a,b)=>
+  (Number(a.rid)||Number.MAX_SAFE_INTEGER)-(Number(b.rid)||Number.MAX_SAFE_INTEGER)||
+  scheduleRaceName(a).localeCompare(scheduleRaceName(b),'ko'));
+}
+function findScheduleCharacter(value=scheduleCurrent.character){return characterIndex.get(value)}
 function scheduleCharacterLabel(value){
  if(!value)return '캐릭터 미지정';
  return findScheduleCharacter(value)?.ko||(!/^uma-\d+$/.test(value)?value:'캐릭터 정보 불러오는 중');
@@ -312,10 +329,7 @@ function scheduleNonRaceGoalPeriods(source=scheduleCurrent){
 function scheduleRacesAt(year,i){
  const turn=scheduleGlobalTurn(year,i);
  if(year==='junior'&&i<=12)return []; // Debut only through July first half
- // Race ID ascending is the canonical priority; names/grades do not affect order.
- return scheduleDb.races.filter(r=>r.t===turn).sort((a,b)=>
-  (Number(a.rid)||Number.MAX_SAFE_INTEGER)-(Number(b.rid)||Number.MAX_SAFE_INTEGER)||
-  scheduleRaceName(a).localeCompare(scheduleRaceName(b),'ko'));
+ return racesByTurn.get(turn)||[];
 }
 let scheduleRaceKoNames={};
 const SCHEDULE_RACE_TRANSLATIONS={
@@ -355,25 +369,27 @@ function scheduleGoalDetailHtml(goal){
 function scheduleScenarioLabel(id){
  return id==='onsen'?'극락♪ 유코마 온천향':id==='island'?'무인도에 어서 오세요 -DESIGN YOUR ISLAND-':'기본';
 }
+const renderedOptions=new WeakMap();
 function renderScheduleCharacterOptionsFor(selector,characterValue){
  const value=findScheduleCharacter(characterValue)?.id||characterValue;
- selector.replaceChildren(new Option('캐릭터 선택 (목표 레이스 표시)',''));
- for(const ch of scheduleDb.characters){
-  const isSelected=(ch.id||ch.ko)===value;
-  const option=new Option(ch.ko,ch.id||ch.ko);
-  if(isSelected){option.classList.add('current-character');option.style.fontWeight='bold';}
-  selector.add(option);
+ const previous=renderedOptions.get(selector);
+ if(previous?.db!==scheduleDb||previous.value!==value){
+  const options=[new Option('캐릭터 선택 (목표 레이스 표시)','')];
+  for(const ch of scheduleDb.characters){
+   const option=new Option(ch.ko,ch.id||ch.ko);
+   if(option.value===value){option.classList.add('current-character');option.style.fontWeight='bold'}
+   options.push(option);
+  }
+  if(value&&!characterIndex.has(value))options.push(new Option(value+' (목표 정보 없음)',value));
+  selector.replaceChildren(...options);
+  renderedOptions.set(selector,{db:scheduleDb,value});
  }
- if(value&&!scheduleDb.characters.some(ch=>ch.id===value))selector.add(new Option(value+' (목표 정보 없음)',value));
- selector.value=value;
-}
-function renderScheduleCharacterOptions(){
- renderScheduleCharacterOptionsFor($('schedule-character'),scheduleCurrent.character);
+ if(selector.value!==value)selector.value=value;
 }
 function showScheduleRaceInfo(goal,year,i,selected){
  const info=$('schedule-race-info');
  const active=goal?.o||[];
- const race=scheduleDb.races.find(r=>r.t===scheduleGlobalTurn(year,i)&&r.n===selected);
+ const race=scheduleRacesAt(year,i).find(r=>r.n===selected);
  if(!goal&&!race){info.hidden=true;info.textContent='';return}
  const yearName=SCHEDULE_YEAR_KO[year];
  const date=(1+Math.floor(i/2))+'월 '+(i%2?'후반':'전반');
@@ -383,20 +399,22 @@ function showScheduleRaceInfo(goal,year,i,selected){
 }
 async function loadScheduleDatabase(){
  try{
-  const response=await fetch('./data/schedule_jp.json',{cache:'no-store'});
+  const namesRequest=fetch('./data/race_ko_names.json',{cache:'no-cache'})
+   .then(r=>r.ok?r.json():null).catch(()=>null);
+  const response=await fetch('./data/schedule_jp.json',{cache:'no-cache'});
   if(!response.ok)throw Error('일본 서버 DB HTTP '+response.status);
   const data=await response.json();
   if(!Array.isArray(data.characters)||data.characters.length<100||
      !Array.isArray(data.races)||data.races.length<300)throw Error('일본 서버 DB 형식 또는 데이터 개수 오류');
   scheduleDb={characters:data.characters,races:data.races};
-   try{const kr=await fetch('./data/race_ko_names.json',{cache:'no-store'});
-    if(kr.ok){const names=(await kr.json()).names;scheduleRaceKoNames=names&&typeof names==='object'?names:{};}
-   }catch(e){console.warn('레이스 한국어 목록 로드 실패',e)}
+  const names=(await namesRequest)?.names;
+  if(names&&typeof names==='object')scheduleRaceKoNames=names;
  }catch(err){
   // Never substitute global-only objectives when JP loading fails.
   console.error('일본 서버 스케줄 DB 불러오기 실패',err);
   scheduleDb={characters:[],races:[]};
  }
+ indexSchedule();
  renderSchedule();
 }
 
@@ -486,8 +504,10 @@ const LEGACY_SCHEDULE_ACTIONS={
  clinic:{label:'보건실 (이전 기록)',icon:'🏥'},
  other:{label:'기타 (이전 기록)',icon:'📝'}
 };
+const actionsByScenario=new Map(Object.entries(SCHEDULE_SCENARIO_ACTIONS)
+ .map(([id,extra])=>[id,{...SCHEDULE_ACTIONS,...extra}]));
 function scheduleAvailableActions(scenario='basic'){
- return {...SCHEDULE_ACTIONS,...(SCHEDULE_SCENARIO_ACTIONS[scenario]||{})};
+ return actionsByScenario.get(scenario)||SCHEDULE_ACTIONS;
 }
 // Classic/senior July-August camp; future junior-specific camp rules remain separate.
 function scheduleIsSummerCamp(year,i,scenario){return (year==='classic'||year==='senior')&&i>=12&&i<=15;}
@@ -793,7 +813,7 @@ function scheduleFinishPlanEdit(save=false){
  // Editing the selected plan must also refresh its unrecorded entries in the
  // working cultivation; otherwise the pre-edit plan remains on screen.
  if(updatedActivePlan)scheduleApplyPlanToUnrecordedTurns(updatedActivePlan.schedule);
- closeScheduleDialog();applyLayout();renderSchedule();renderPlanPanel();
+ closeScheduleDialog();applyLayout();renderSchedule();
  if(save)toast('계획을 저장했습니다');
 }
 // Reset the working cultivation only. Saved plans are separate and must never be cleared here.
@@ -850,7 +870,7 @@ function renderSchedule(){
   $('plan-panel').hidden=Boolean(scheduleEditingPlan);
   $('schedule-panel').hidden=!scheduleEditingPlan;
  }
- renderPlanPanel();
+ if(layout.tool==='plan'&&!scheduleEditingPlan)renderPlanPanel();
  const activeYear=scheduleCurrent.year;
  // The global header and common settings always describe the active *recorded*
  // cultivation, never a plan draft being edited.
@@ -859,6 +879,7 @@ function renderSchedule(){
  $('schedule-scenario').value=recordedRun.scenario;
  $('schedule-header-character').textContent=scheduleCharacterLabel(recordedRun.character);
  $('schedule-header-scenario').textContent=scheduleScenarioLabel(recordedRun.scenario);
+ if($('schedule-panel').hidden)return;
  if(scheduleEditingPlan){
   renderScheduleCharacterOptionsFor($('plan-edit-character'),scheduleCurrent.character);
   $('plan-edit-scenario').value=scheduleCurrent.scenario;
@@ -877,18 +898,16 @@ function renderSchedule(){
   btn.setAttribute('aria-selected',String(active));
  });
  renderScheduleTrainingLevels();
+ const currentTurn=scheduleCurrentTurn();
  $('schedule-grid').innerHTML=SCHEDULE_YEAR_ORDER.map(year=>{
   const cells=scheduleCurrent.turns[year].map((action,i)=>{
     const source=scheduleCurrent;
    const month=1+Math.floor(i/2),half=i%2===0?'전반':'후반';
    const globalTurn=scheduleGlobalTurn(year,i);
-   const currentTurn=scheduleCurrentTurn();
    const recorded=!scheduleEditingPlan&&scheduleIsRecorded(year,i);
    const current=!scheduleEditingPlan&&globalTurn===currentTurn;
    const future=!scheduleEditingPlan&&!recorded&&globalTurn!==currentTurn;
    const goal=scheduleGoalAt(year,i,source);
-   const selection=source.selectedRaces[year+'-'+i];
-   const selectedRace=!(year==='junior'&&i<=12)&&action==='race'&&selection?scheduleDb.races.find(r=>r.t===scheduleGlobalTurn(year,i)&&(r.n===selection||r.ko===selection)):null;
    // Show the selected plan as a clearly marked preview, never as a recorded action.
    const pendingPlan=current&&!recorded&&Boolean(action)&&!scheduleGoalRequiresRace(goal);
    const visibleAction=action;
@@ -911,7 +930,15 @@ function renderSchedule(){
   }).join('');
   return `<section class="schedule-year-section ${year===activeYear?'active':''}" aria-label="${SCHEDULE_YEAR_KO[year]} 일정"><h3 class="schedule-year-heading">${SCHEDULE_YEAR_KO[year]}</h3><div class="schedule-year-grid">${cells}</div></section>`;
  }).join('');
- renderScheduleGoalPeriods();
+ queueGoalPeriods();
+}
+let goalFrame=0;
+function queueGoalPeriods(){
+ if(goalFrame||$('schedule-panel').hidden)return;
+ goalFrame=requestAnimationFrame(()=>{
+  goalFrame=0;
+  if(!$('schedule-panel').hidden)renderScheduleGoalPeriods();
+ });
 }
 function renderScheduleGoalPeriods(){
  const root=$('schedule-grid');
@@ -977,7 +1004,7 @@ function renderScheduleGoalPeriods(){
   }
  }
 }
-window.addEventListener('resize',()=>{if($('schedule-grid'))renderScheduleGoalPeriods()});
+window.addEventListener('resize',queueGoalPeriods);
 function closeScheduleDialog(){
  $('schedule-action-backdrop').hidden=true;
  scheduleTurn=null;
@@ -1296,12 +1323,12 @@ $('plan-quick-list').addEventListener('click',e=>{
   if(entry.id===scheduleActivePlanId){
    scheduleSetActivePlan('');
    scheduleApplyPlanToUnrecordedTurns(null);
-   renderPlanPanel();renderSchedule();
+   renderSchedule();
    toast('계획 선택을 해제했습니다. 기록 완료된 턴은 유지됩니다.');return;
   }
   scheduleSetActivePlan(entry.id);
   scheduleApplyPlanToUnrecordedTurns(entry.schedule);
-  renderPlanPanel();renderSchedule();
+  renderSchedule();
   toast('선택한 계획을 미기록 턴에 적용했습니다. 기존 기록은 유지됩니다.');
  }else if(match==='planEdit'){
   scheduleBeginPlanEdit(entry);
@@ -1313,7 +1340,7 @@ $('plan-quick-list').addEventListener('click',e=>{
    scheduleSetActivePlan('');
    scheduleApplyPlanToUnrecordedTurns(null);
   }
-  renderPlanPanel();renderSchedule();toast('계획을 삭제했습니다');
+  renderSchedule();toast('계획을 삭제했습니다');
  }
 });
 $('plan-quick-list').addEventListener('keydown',e=>{
@@ -1363,13 +1390,15 @@ function switchServer(next){
 $('server-mode').value=serverMode;
 $('server-mode').addEventListener('change',e=>switchServer(e.target.value));
 // Compare ISO release dates in Korean local time; missing dates mean not released.
+const koreaDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
 function koreaDate(){
- return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ return koreaDay.format(new Date());
 }
 function visibleCard(c,today=koreaDate()){
  return serverMode==='jp'||(typeof c.releaseKo==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(c.releaseKo)&&c.releaseKo<=today);
 }
-function findCard(id){return cards.find(c=>String(c.id)===String(id))}
+const cardsById=new Map();
+function findCard(id){return cardsById.get(Number(id))}
 // A confirmed friend outing counts as one sequential event on the equipped friend support.
 function friendOutingCounterSlot(){
  const candidates=state.slots.map((slot,i)=>({slot,i})).filter(({slot})=>slot.id!=null&&category(findCard(slot.id))==='friend');
@@ -1673,7 +1702,7 @@ async function catalogJSON(url){
  const controller=new AbortController();
  const timeout=setTimeout(()=>controller.abort(),10000);
  try{
-  const response=await fetch(url,{cache:'no-store',signal:controller.signal,credentials:'omit'});
+  const response=await fetch(url,{cache:'no-cache',signal:controller.signal,credentials:'omit'});
   if(!response.ok)throw Error('HTTP '+response.status);
   return await response.json();
  }finally{clearTimeout(timeout)}
@@ -1696,6 +1725,8 @@ async function readCatalog(base){
  if(signature===catalogSignature)return;
  catalogSignature=signature;
  cards=list;
+ cardsById.clear();
+ for(const card of list)cardsById.set(card.id,card);
  remoteImages=images;
  imageIndexReady=true;
  render(false);
@@ -1708,17 +1739,10 @@ async function refreshCatalog(){
  const pages=location.hostname==='doksun.github.io';
  let ok=false;
  try{
-  if(!lastCatalogCheck||!pages){
-   try{await readCatalog('../data/');ok=true}catch(e){console.warn('공용 카드 목록 로드 실패',e)}
-  }
-  if(pages){
-   try{await readCatalog('https://raw.githubusercontent.com/DokSun/umamemo/main/data/');ok=true}
-   catch(e){
-    console.warn('최신 카드 목록 확인 실패',e);
-    if(lastCatalogCheck){
-     try{await readCatalog('../data/');ok=true}catch(localError){console.warn(localError)}
-    }
-   }
+  const sources=pages?['https://raw.githubusercontent.com/DokSun/umamemo/main/data/','../data/']:['../data/'];
+  for(const base of sources){
+   try{await readCatalog(base);ok=true;break}
+   catch(e){console.warn('카드 목록 확인 실패',e)}
   }
   if(!cards.length){
    try{await readCatalog('./data/');toast('임시 카드 목록을 사용 중입니다. 자동으로 다시 확인합니다.')}

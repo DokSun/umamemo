@@ -438,7 +438,11 @@ body.schedule-dialog-open{overflow:hidden}
 .schedule-plan-name small{color:#bacbdf}
 .schedule-plan-actions{display:flex;gap:5px;flex-wrap:wrap}
 .schedule-plan-actions button{font-size:12px;min-height:36px}
-#schedule-reset-footer{margin-top:auto}
+#schedule-reset-footer{margin:0;padding:0;border:0;min-height:0;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+#schedule-panel .schedule-title-row #schedule-save-as-plan{margin-left:auto;flex:0 0 auto;background:#276f61;border-color:#5bbba0;color:#f4fffb;font-size:12px;min-height:34px;padding:6px 10px}
+#schedule-panel .schedule-title-row #schedule-save-as-plan[hidden]{display:none!important}
+@media(max-width:560px){#schedule-panel .schedule-title-row #schedule-save-as-plan{font-size:11px;padding:5px 7px;min-height:32px}#schedule-panel .schedule-title-row #schedule-plan-caption{max-width:48%}}
+#schedule-reset-footer #schedule-reset[hidden]{display:none!important}
 @media(max-width:440px){
  .schedule-grid{gap:8px 5px}
  .schedule-cell-label{font-size:10px}
@@ -651,6 +655,9 @@ body.schedule-dialog-open{overflow:hidden}
 /* Place the excavation badge at the top-left; keep ticket duration at the bottom-right. */
 .schedule-cell-face .schedule-onsen-badges{position:absolute;inset:0;width:100%;height:100%;box-sizing:border-box;max-width:none;display:block;pointer-events:none;z-index:3}
 .schedule-cell-face .schedule-onsen-dig-badge{position:absolute;left:2px;top:2px;right:auto;bottom:auto}
+/* When one turn completes a dig and starts another, show both badges side by side. */
+.schedule-cell-face .schedule-onsen-dig-badge + .schedule-onsen-dig-badge{left:calc(4px + clamp(18px,2.1vw,26px))}
+@media(max-width:520px){.schedule-cell-face .schedule-onsen-dig-badge + .schedule-onsen-dig-badge{left:22px}}
 .schedule-cell-face .schedule-onsen-ticket{position:absolute;right:2px;bottom:2px;left:auto;top:auto}
 .schedule-onsen-ticket-choice:disabled{opacity:.38;cursor:not-allowed;filter:grayscale(.65)}
 
@@ -709,3 +716,735 @@ body.schedule-dialog-open{overflow:hidden}
 #schedule-grid .schedule-cell.planned .schedule-cell-label{color:#aec0d9}
 #schedule-plan-new{width:100%;min-height:40px;margin:8px 0 4px}
 #schedule-plan-save{margin:4px 0 12px}
+
+/* Training levels calculated from actions through a designated completed turn. */
+.schedule-training-levels{border:1px solid #435b79;border-radius:9px;padding:9px 10px;background:#1b3047;display:flex;flex-direction:column;gap:8px}
+.schedule-training-levels[hidden]{display:none!important}
+.schedule-level-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.schedule-level-head>strong{font-size:13px}
+.schedule-level-head label{font-size:11px;display:flex;align-items:center;gap:6px;color:#c1d3e7}
+#schedule-completed-turn{min-width:130px;max-width:190px;font-size:11px;min-height:32px;padding:5px 7px;background:#0f2238;color:#eef6ff;border:1px solid #627a98;border-radius:6px}
+.schedule-training-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.schedule-level-item{min-width:0;display:flex;align-items:center;flex-direction:column;gap:3px;border:1px solid #3f5672;border-radius:7px;padding:7px 2px;background:#263c55}
+.schedule-level-item .schedule-level-type-icon{flex:none}
+.schedule-level-name{font-size:10px;white-space:nowrap}
+.schedule-level-item strong{font-size:16px;color:#faf6de}
+.schedule-level-item small{font-size:10px;color:#bed0e5}
+.schedule-training-note{margin:0;font-size:11px;color:#c0cee0;line-height:1.35}
+
+/* Sequential run recording; editing a saved plan is unrestricted. */
+.schedule-current-turn{font-size:12px;font-weight:700;color:#bcefd6;border:1px solid #488368;border-radius:6px;padding:5px 8px;background:#1a3a35}
+.schedule-cell.current-turn .schedule-cell-face{outline:3px solid #67ddb3;outline-offset:2px;box-shadow:0 0 12px #4ed6a658}
+.schedule-cell.recorded-turn .schedule-cell-face{border-color:#4a8b79}
+.schedule-cell.future-turn{opacity:.73;cursor:not-allowed}
+.schedule-cell.future-turn .schedule-cell-face{border-style:dashed}
+.schedule-cell.future-turn:hover .schedule-cell-face{background:#293c55}
+.schedule-goal-complete{width:100%;min-height:40px;margin-bottom:8px;background:#287e61;color:white;border:1px solid #60c49e;border-radius:7px;font-weight:700}
+.schedule-goal-complete[hidden]{display:none!important}
+
+/* Global cultivation summary and centralized function settings. */
+header{gap:9px;flex-wrap:wrap}
+.header-cultivation{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;flex:1;font-size:12px}
+.header-cultivation strong{white-space:nowrap;color:#eaf4ff}
+.header-cultivation span{padding:4px 8px;background:#223950;border:1px solid #425c7b;border-radius:6px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.header-cultivation #schedule-header-character{font-weight:700;color:#f8f4e5}
+.header-cultivation #schedule-header-scenario{color:#bde0f5}
+.header-cultivation #schedule-plan-caption{color:#d9caee}
+.header-settings-button{flex:none;min-height:36px;padding:7px 12px;font-weight:700}
+.settings-backdrop[hidden],.settings-pane[hidden]{display:none!important}
+.settings-backdrop{position:fixed;inset:0;z-index:110;background:#040b13c9;display:flex;align-items:center;justify-content:center;padding:12px}
+.settings-dialog{width:min(620px,100%);max-height:min(92vh,860px);display:flex;flex-direction:column;border:1px solid #6182a7;border-radius:13px;background:#1b2d43;box-shadow:0 20px 60px #0009;overflow:hidden}
+.settings-dialog-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 10px}
+.settings-dialog-head h2{margin:0;font-size:18px}
+#settings-close{min-width:40px;min-height:36px}
+.settings-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:0 14px 12px;border-bottom:1px solid #3e5573}
+.settings-tabs button{min-height:38px;padding:5px;font-size:13px}
+.settings-tabs button.active{background:#287e61;border-color:#63c5a0;font-weight:700}
+.settings-content{min-height:0;overflow-y:auto;padding:14px 16px 20px}
+.settings-pane{display:flex;flex-direction:column;align-items:stretch;gap:13px}
+.settings-pane h3{margin:0 0 3px;font-size:15px}
+.settings-hint{margin:0;color:#c1cee1;font-size:12px;line-height:1.5}
+.settings-pane .schedule-character-row{display:flex;align-items:center;gap:10px}
+.settings-pane .schedule-character-row label{min-width:88px}
+.settings-pane .schedule-character-row select{flex:1;min-width:0}
+.settings-pane .settings-plan-group{border-top:1px solid #475d78;margin-top:4px;padding-top:13px;display:flex;flex-direction:column;gap:9px}
+.settings-pane .settings-plan-group button{align-self:flex-start;min-height:38px}
+.settings-pane .reset-popup-option{display:flex;align-self:flex-start;gap:10px}
+.settings-pane .tool-menu-extras{display:flex;flex-wrap:wrap;gap:10px;padding-top:11px}
+.settings-pane .tool-menu-extras .ratio-fieldset{flex-wrap:wrap}
+.settings-pane .tool-server-row{display:flex;align-items:center;gap:10px}
+.settings-pane .tool-server-row select{min-width:110px}
+body.settings-open{overflow:hidden}
+@media(max-width:700px){
+ .header-cultivation{order:4;flex-basis:100%;font-size:11px;gap:4px}
+ .header-cultivation span{padding:4px 6px;max-width:min(38vw,180px)}
+ .header-settings-button{margin-left:auto}
+ .settings-dialog{max-height:95vh}
+ .settings-content{padding:12px 11px 16px}
+ .settings-pane .schedule-character-row{align-items:stretch;flex-direction:column;gap:4px}
+ .settings-pane .schedule-character-row label{min-width:0}
+}
+
+/* Keep the site title directly beside the function menu at every breakpoint. */
+header .header-brand{display:flex;align-items:center;gap:8px;flex:none;min-width:0}
+header .header-brand>h1{margin:0;order:initial;white-space:nowrap}
+header .header-brand>.tool-menu-wrap{order:initial;flex:none}
+header .header-cultivation{order:initial;flex:1;justify-content:flex-start}
+header .header-settings-button{order:initial;margin-left:auto}
+#schedule-panel .schedule-title-row{display:flex;align-items:center;justify-content:flex-start;gap:9px;flex-wrap:wrap}
+#schedule-panel .schedule-title-row h2{margin:0}
+#schedule-panel .schedule-title-row #schedule-plan-caption{font-size:12px;color:#d9caee;background:#263650;border:1px solid #4c5879;padding:3px 7px;border-radius:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(360px,75%)}
+@media(max-width:700px){
+ header .header-brand{gap:5px}
+ header .header-brand>h1{font-size:17px}
+ header .header-cultivation{order:4;flex-basis:100%}
+ #schedule-panel .schedule-title-row #schedule-plan-caption{max-width:72%}
+}
+
+/* Dedicated plan workspace and grouped function navigation. */
+.tool-menu-group-heading{padding:8px 7px 4px;margin:3px 0 0;font-size:12px;color:#a6e3cc;border-bottom:1px solid #45617c}
+#workspace.split.reversed #plan-panel{grid-column:1;grid-row:1}
+.plan-library-hint{margin:0;color:#bdcde1;font-size:12px;line-height:1.5}
+.plan-library-actions{display:flex;gap:8px;flex-wrap:wrap}
+.plan-library-actions button{min-height:40px}
+#plan-create-new{background:#26785e;border-color:#58ba96}
+.plan-quick-list{display:flex;flex-direction:column;gap:8px}
+.plan-library-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #405873;background:#23354c;padding:10px;border-radius:8px}
+.plan-library-row>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+.plan-library-row strong{font-size:14px;overflow:hidden;text-overflow:ellipsis}
+.plan-library-row small{font-size:11px;color:#bdcce0}
+.plan-library-row button{flex:none;font-size:12px;min-height:36px}
+.plan-count{font-size:12px;color:#bed4df}
+@media(max-width:850px){#workspace.split.reversed #plan-panel{grid-column:1;grid-row:auto}}
+
+/* Full plan management lives on the plan page, not in a separate dialog. */
+#plan-panel .plan-library-row{align-items:center;flex-wrap:wrap;gap:10px}
+#plan-panel .plan-library-details{display:flex;flex-direction:column;gap:4px;flex:1;min-width:145px}
+#plan-panel .schedule-plan-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}
+#plan-panel .schedule-plan-actions button{font-size:12px;min-height:35px;padding:6px 9px}
+#plan-panel .plan-library-actions button{font-size:12px}
+@media(max-width:520px){#plan-panel .schedule-plan-actions{justify-content:flex-start;width:100%}}
+
+/* Keep each plan's three actions aligned and highlight the selected plan. */
+#plan-panel .plan-library-row.selected-plan{
+ border:2px solid #6dcba2;
+ background:#234c42;
+ box-shadow:inset 3px 0 0 #75e4b4;
+}
+#plan-panel .plan-library-row.selected-plan .plan-library-details strong{color:#e3fff1}
+#plan-panel .plan-library-row.selected-plan .plan-library-details small{color:#b9f4d9;font-weight:700}
+#plan-panel .plan-library-row .schedule-plan-actions{
+ display:flex;flex-direction:row;flex-wrap:nowrap;flex:none;align-items:center;justify-content:flex-end;gap:5px;min-width:0
+}
+#plan-panel .plan-library-row .schedule-plan-actions button{
+ flex:none;min-height:36px;white-space:nowrap;padding:6px 9px;font-size:12px
+}
+#plan-panel .plan-library-row .schedule-plan-actions [aria-pressed="true"]{
+ background:#297f62;border-color:#8ce5bc
+}
+#schedule-plan-edit-bar .plan-edit-name-label{
+ display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:13px;font-weight:700
+}
+#schedule-plan-edit-bar #schedule-plan-name{
+ flex:1;min-width:135px;max-width:360px;min-height:34px;padding:6px 9px
+}
+@media(max-width:520px){
+ #plan-panel .plan-library-row .schedule-plan-actions{width:100%;justify-content:flex-start;gap:4px}
+ #plan-panel .plan-library-row .schedule-plan-actions button{flex:1;padding:6px 4px;font-size:11px}
+}
+
+/* Standalone cultivation-plan editor: no route through recording settings. */
+#schedule-plan-edit-bar .plan-info-fields[hidden]{display:none!important}
+#schedule-plan-edit-bar .plan-info-fields{
+ flex-basis:100%;width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:10px;border-top:1px solid #766594;padding-top:12px;
+}
+#schedule-plan-edit-bar .plan-info-fields>strong{grid-column:1/-1;font-size:13px;color:#e9ddff}
+#schedule-plan-edit-bar .plan-info-fields label{display:flex;flex-direction:column;gap:5px;font-size:12px;min-width:0}
+#schedule-plan-edit-bar .plan-info-fields select{width:100%;min-height:37px;padding:6px 8px;min-width:0}
+#schedule-plan-edit-bar .plan-edit-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+@media(max-width:540px){#schedule-plan-edit-bar .plan-info-fields{grid-template-columns:minmax(0,1fr)}}
+
+/* Inline feature-drawer settings: expand the selected category in place. */
+#tool-menu-list .tool-setting-panel[hidden],
+#tool-menu-list .settings-pane[hidden]{display:none!important}
+#tool-menu-list .tool-menu-setting-item{
+ display:flex;align-items:center;justify-content:space-between;gap:10px;
+}
+#tool-menu-list .tool-menu-setting-item::after{
+ content:'⌄';display:inline-block;color:#bccfe5;font-size:18px;line-height:1;
+ transition:transform .15s ease;
+}
+#tool-menu-list .tool-menu-setting-item[aria-expanded="true"]{
+ background:#29475b;border-color:#79a4be;color:#f1fbff;font-weight:700;
+}
+#tool-menu-list .tool-menu-setting-item[aria-expanded="true"]::after{
+ transform:rotate(180deg);
+}
+#tool-menu-list .tool-setting-panel{
+ min-width:0;margin:-4px 0 5px 7px;
+ padding:13px 11px;border:1px solid #3c5873;border-left:3px solid #69a8c6;
+ border-radius:0 0 9px 9px;background:#172a3c;
+}
+#tool-menu-list .tool-setting-panel .settings-pane{
+ display:flex;flex-direction:column;gap:12px;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .settings-pane h3{margin:0;font-size:14px}
+#tool-menu-list .tool-setting-panel .settings-hint{
+ font-size:11px;color:#bbcbdd;line-height:1.5;
+}
+#tool-menu-list .tool-setting-panel .schedule-character-row{
+ display:flex;align-items:stretch;flex-direction:column;gap:5px;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .schedule-character-row label{min-width:0}
+#tool-menu-list .tool-setting-panel select{
+ width:100%;max-width:100%;min-width:0;min-height:37px;padding:6px 8px;
+}
+#tool-menu-list .tool-setting-panel .reset-popup-option{
+ align-self:stretch;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .tool-server-row{
+ display:flex;flex-wrap:wrap;gap:7px;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .tool-server-row select{
+ flex:1 1 110px;max-width:180px;min-width:100px;
+}
+#tool-menu-list .tool-setting-panel .tool-menu-extras{
+ display:flex;flex-direction:column;align-items:stretch;gap:10px;
+ margin:0;padding:12px 0 0;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .ratio-fieldset{
+ display:flex;flex-direction:column;align-items:flex-start;gap:5px;
+ width:100%;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .ratio-fieldset legend{
+ float:none;line-height:1.6;margin:0;padding:0;
+}
+#tool-menu-list .tool-setting-panel .ratio-segments{
+ width:100%;display:flex;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .ratio-segments label{flex:1;min-width:0}
+#tool-menu-list .tool-setting-panel .ratio-segments span{
+ display:flex;justify-content:center;
+}
+#tool-menu-list .tool-setting-panel #swap-panels{
+ align-self:flex-start;min-height:37px;
+}
+
+/* Drawer settings sized to fit narrow screens without overflow. */
+#tool-menu-list .tool-setting-panel{
+ box-sizing:border-box;width:calc(100% - 7px);
+ padding:12px 10px;overflow-wrap:anywhere;
+}
+#tool-menu-list .tool-setting-panel *,
+#tool-menu-list .tool-setting-panel *::before,
+#tool-menu-list .tool-setting-panel *::after{box-sizing:border-box}
+#tool-menu-list .tool-setting-panel .tool-server-row{
+ display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);
+ gap:8px;align-items:center;
+}
+#tool-menu-list .tool-setting-panel .tool-server-row select{
+ width:100%;max-width:100%;min-width:0;flex:none;
+}
+#tool-menu-list .tool-setting-panel .mode-switch-row{
+ display:flex;align-items:center;justify-content:space-between;
+ gap:9px;min-width:0;padding:7px 0;
+}
+#tool-menu-list .tool-setting-panel .mode-switch-row>span:first-child{
+ flex:1;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .mode-switch-track{flex:none}
+#tool-menu-list .tool-setting-panel .reset-popup-option{
+ display:flex;align-items:center;justify-content:space-between;
+ gap:9px;width:100%;padding:7px 0;
+}
+#tool-menu-list .tool-setting-panel .reset-popup-option>span:first-child{
+ flex:1;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .tool-menu-extras{
+ width:100%;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .ratio-fieldset{
+ display:block;width:100%;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .ratio-fieldset legend{
+ width:100%;margin:0 0 7px;line-height:1.5;
+}
+#tool-menu-list .tool-setting-panel .ratio-segments{
+ display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+ gap:4px;width:100%;min-width:0;
+}
+#tool-menu-list .tool-setting-panel .ratio-segments label{
+ display:block;min-width:0;width:100%;
+}
+#tool-menu-list .tool-setting-panel .ratio-segments span{
+ display:flex;align-items:center;justify-content:center;
+ width:100%;min-width:0;min-height:39px;
+ padding:6px 2px;white-space:nowrap;font-size:12px;
+}
+#tool-menu-list .tool-setting-panel #swap-panels{
+ display:block;width:100%;min-height:39px;
+ padding:8px 10px;text-align:center;
+}
+
+/* Restore the original compact segmented screen-ratio selector. */
+#tool-menu-list .tool-setting-panel .ratio-fieldset{
+ display:flex;align-items:center;justify-content:flex-start;
+ flex-wrap:wrap;column-gap:8px;row-gap:5px;
+ width:100%;padding:0;margin:0;
+}
+#tool-menu-list .tool-setting-panel .ratio-fieldset legend{
+ float:left;width:auto;margin:0 8px 0 0;
+ padding:0;line-height:34px;white-space:nowrap;
+}
+#tool-menu-list .tool-setting-panel .ratio-segments{
+ display:inline-flex;grid-template-columns:none;
+ align-items:stretch;gap:0;width:auto;max-width:100%;
+ border:1px solid #5b718d;border-radius:6px;overflow:hidden;
+ flex:none;
+}
+#tool-menu-list .tool-setting-panel .ratio-segments label{
+ display:flex;flex:none;width:auto;min-width:45px;
+}
+#tool-menu-list .tool-setting-panel .ratio-segments span{
+ width:auto;min-width:45px;min-height:32px;
+ padding:5px 9px;font-size:12px;white-space:nowrap;
+}
+@media(max-width:380px){
+ #tool-menu-list .tool-setting-panel .ratio-fieldset{gap:6px}
+ #tool-menu-list .tool-setting-panel .ratio-fieldset legend{
+  float:none;width:100%;margin:0;line-height:1.4;
+ }
+}
+
+/* Restore the original compact left-aligned swap button. */
+#tool-menu-list .tool-setting-panel #swap-panels{
+ display:inline-block;align-self:flex-start;width:auto;min-height:33px;
+ padding:5px 7px;font-size:12px;white-space:nowrap;text-align:center;
+}
+
+/* Restore the former single-row screen controls: ratio group + swap button. */
+#tool-menu-list .tool-setting-panel #split-options{
+ display:flex;flex-direction:row;flex-wrap:nowrap;
+ align-items:center;justify-content:flex-start;gap:6px;
+ width:100%;min-width:0;
+}
+#tool-menu-list .tool-setting-panel #split-ratio{
+ display:flex;flex-direction:row;flex-wrap:nowrap;
+ align-items:center;justify-content:flex-start;
+ flex:1 1 auto;min-width:0;width:auto;gap:5px;
+}
+#tool-menu-list .tool-setting-panel #split-ratio legend{
+ float:left;flex:none;width:auto;white-space:nowrap;
+ margin:0 3px 0 0;line-height:33px;font-size:11px;
+}
+#tool-menu-list .tool-setting-panel #split-ratio .ratio-segments{
+ flex:none;min-width:0;width:auto;
+}
+#tool-menu-list .tool-setting-panel #split-ratio .ratio-segments label{
+ flex:none;width:auto;min-width:44px;
+}
+#tool-menu-list .tool-setting-panel #split-ratio .ratio-segments span{
+ min-width:44px;padding:5px 6px;font-size:12px;
+}
+#tool-menu-list .tool-setting-panel #swap-panels{
+ display:inline-flex;align-items:center;justify-content:center;
+ flex:0 0 auto;width:auto;min-height:33px;
+ padding:5px 7px;margin:0;white-space:nowrap;font-size:12px;
+}
+@media(max-width:350px){
+ #tool-menu-list .tool-setting-panel #split-options{flex-wrap:wrap}
+ #tool-menu-list .tool-setting-panel #split-ratio{flex:1 1 100%}
+}
+
+
+
+/* Bottom-anchored display/server settings; layout stays stationary on mode changes. */
+#tool-menu{display:flex;flex-direction:column}
+#tool-menu-list{flex:1;display:flex;flex-direction:column;min-height:calc(100% - 84px)}
+#tool-menu-list .permanent-settings-panel{margin-top:auto;margin-bottom:0}
+#tool-menu-list .permanent-settings-panel #split-options{display:flex!important}
+#tool-menu-list .permanent-settings-panel #split-options.inactive{opacity:.48}
+#tool-menu-list .permanent-settings-panel #split-options.inactive #swap-panels{cursor:not-allowed}
+
+/* Borderless permanent display/server controls. Retain internal control styling. */
+#tool-menu-list .permanent-settings-panel{
+ border:0;border-left:0;border-radius:0;box-shadow:none;background:transparent;
+ margin-left:0;width:100%;padding:12px 0 0;margin-top:auto;overflow:visible;
+}
+
+/* Desktop reset footers: fit their buttons inside the available panel height
+   without hiding the page or changing the card/calendar controls. */
+@media (min-width:851px){
+ #workspace{padding-bottom:5px}
+ #workspace .panel-reset-footer{padding-top:6px;min-height:37px;align-items:flex-end}
+ #workspace .panel-reset-footer button{min-height:32px;padding:4px 8px;line-height:1.25}
+ #workspace #schedule-panel{gap:8px}
+}
+
+/* Read-only plan preview uses free workspace beside the plan list. */
+#plan-panel .plan-browser-layout{display:grid;grid-template-columns:minmax(280px,0.85fr) minmax(0,1.6fr);gap:16px;align-items:start;min-width:0}
+#plan-panel .plan-preview{min-width:0;background:#142337;border:1px solid #405873;border-radius:9px;padding:12px}
+#plan-panel .plan-preview-placeholder{margin:0;color:#b5c5d8;font-size:13px}
+#plan-panel .plan-preview-title{display:flex;justify-content:space-between;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+#plan-panel .plan-preview-title strong{font-size:16px}
+#plan-panel .plan-preview-title small{font-size:12px;color:#bdcce0}
+#plan-panel .plan-preview-years{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#plan-panel .plan-preview-year{min-width:0}
+#plan-panel .plan-preview-year h4{margin:0 0 8px;font-size:13px;color:#c6deee}
+#plan-panel .plan-preview-cells{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px 4px}
+#plan-panel .plan-preview-cell{min-width:0;text-align:center}
+#plan-panel .plan-preview-face{position:relative;display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:2/1;background:#283b55;border:1px solid #56718e;border-radius:5px;overflow:hidden;color:#70bf70}
+#plan-panel .plan-preview-face img{display:block;max-height:100%;max-width:100%;object-fit:contain}
+#plan-panel .plan-preview-face .schedule-action-image,#plan-panel .plan-preview-face .schedule-race-banner{width:100%;height:100%;object-fit:contain}
+#plan-panel .plan-preview-cell small{font-size:9px;color:#b2c2d5}
+#plan-panel .plan-preview-empty{font-size:17px}
+#plan-panel .plan-preview-trigger{background:transparent;border:0;padding:2px 0;min-height:0;min-width:0;color:#f0f7ff;font-weight:700;text-align:left;font-size:14px;text-decoration:underline;text-decoration-color:#577792;text-underline-offset:3px;white-space:normal}
+#plan-panel .plan-preview-trigger:hover{color:#a8dcff;background:transparent}
+#plan-panel .plan-library-row.previewed-plan{outline:2px solid #74a7d8;outline-offset:0}
+@media(max-width:1180px){#plan-panel .plan-browser-layout{grid-template-columns:minmax(0,1fr)}#plan-panel .plan-preview-years{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){#plan-panel .plan-preview-years{grid-template-columns:minmax(0,1fr)}#plan-panel .plan-preview-cells{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* Full-row read-only plan preview, native 2:1 calendar art and badges. */
+#plan-panel .plan-library-row[data-plan-preview]{cursor:pointer}
+#plan-panel .plan-library-row[data-plan-preview]:hover{border-color:#78a7d0;background:#29415a}
+#plan-panel .plan-library-row[data-plan-preview]:focus-visible{outline:2px solid #8ec8ff;outline-offset:2px}
+#plan-panel .plan-preview-years{grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:16px}
+#plan-panel .plan-preview-face.schedule-cell-face{position:relative;box-sizing:border-box;aspect-ratio:2/1;width:100%;padding:0;overflow:hidden;min-width:0;isolation:isolate}
+#plan-panel .plan-preview-face.schedule-cell-face>.schedule-action-image{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:fill;border-radius:inherit}
+#plan-panel .plan-preview-face.schedule-cell-face>.schedule-race-banner{width:100%;height:100%;object-fit:cover}
+#plan-panel .plan-preview-face.schedule-cell-face>.schedule-banner-fallback{height:100%;width:100%}
+#plan-panel .plan-preview-face.schedule-cell-face .schedule-goal-marker{position:absolute;top:1px;right:1px;z-index:4;font-size:8px;padding:1px 2px}
+#plan-panel .plan-preview-face.schedule-cell-face .schedule-onsen-badges{position:absolute;inset:0;width:100%;height:100%;display:block;z-index:5;pointer-events:none}
+#plan-panel .plan-preview-face.schedule-cell-face .schedule-onsen-dig-badge{position:absolute;top:1px;left:1px;width:clamp(14px,1.4vw,21px);height:clamp(14px,1.4vw,21px)}
+#plan-panel .plan-preview-face.schedule-cell-face .schedule-onsen-ticket{position:absolute;right:1px;bottom:1px;font-size:9px;padding:1px 2px}
+#plan-panel .plan-preview-face.schedule-cell-face>.schedule-type-icon{transform:scale(.9);transform-origin:center}
+#plan-panel .plan-preview-face.schedule-cell-face .schedule-ko-banner-name{font-size:clamp(8px,.85vw,11px)}
+#plan-panel .plan-preview-cell .schedule-cell-label{font-size:10px;line-height:1.2;margin-top:3px}
+
+
+/* Plans are scanned in three columns above the full-width preview. */
+#plan-panel .plan-browser-layout{display:flex;flex-direction:column;gap:14px;align-items:stretch}
+#plan-panel .plan-quick-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;align-items:stretch}
+#plan-panel .plan-library-row{min-width:0;align-content:center}
+#plan-panel .plan-preview{width:100%;min-width:0;container-type:inline-size;container-name:plan-preview}
+#plan-panel .plan-preview-years{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#plan-panel .plan-preview-year-tabs{display:none}
+@media(max-width:900px){
+ #plan-panel .plan-quick-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:560px){
+ #plan-panel .plan-quick-list{grid-template-columns:minmax(0,1fr)}
+}
+/* Switch to year tabs based on preview width, not device width; split mode works too. */
+@container plan-preview (max-width:980px){
+ #plan-panel .plan-preview-year-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:0 0 12px;overflow:hidden;border-radius:7px;border:1px solid #526783}
+ #plan-panel .plan-preview-year-tabs button{border:0;border-radius:0;min-width:0;padding:9px 4px;background:#29384c;font-size:13px}
+ #plan-panel .plan-preview-year-tabs button+button{border-left:1px solid #526783}
+ #plan-panel .plan-preview-year-tabs button.active{background:#287e61;color:#fff;font-weight:700}
+ #plan-panel .plan-preview-years{grid-template-columns:minmax(0,1fr)}
+ #plan-panel .plan-preview-year{display:none}
+ #plan-panel .plan-preview-years[data-active-preview-year="junior"] .plan-preview-year:nth-child(1),
+ #plan-panel .plan-preview-years[data-active-preview-year="classic"] .plan-preview-year:nth-child(2),
+ #plan-panel .plan-preview-years[data-active-preview-year="senior"] .plan-preview-year:nth-child(3){display:block}
+ #plan-panel .plan-preview-cells{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+
+/* List each plan's name, trainee and scenario on separate lines. */
+#plan-panel .plan-library-details{display:flex;flex-direction:column;align-items:flex-start;gap:5px}
+#plan-panel .plan-library-details>strong,#plan-panel .plan-library-details>small{display:block;width:100%;min-width:0;overflow-wrap:anywhere}
+#plan-panel .plan-library-details>.plan-scenario-line{color:#a9bdd3}
+#plan-panel .plan-library-row.selected-plan .plan-library-details>.plan-scenario-line{color:#b9f4d9}
+
+/* Stable plan-card layout across one-, two- and three-column grids.
+   Information stays top-left; actions remain anchored bottom-right. */
+#plan-panel .plan-quick-list .plan-library-row{
+ display:flex;
+ flex-direction:column;
+ align-items:stretch;
+ justify-content:flex-start;
+ flex-wrap:nowrap;
+ gap:12px;
+ min-height:128px;
+ min-width:0;
+ padding:10px;
+}
+#plan-panel .plan-quick-list .plan-library-row .plan-library-details{
+ flex:0 1 auto;
+ width:100%;
+ min-width:0;
+ display:flex;
+ flex-direction:column;
+ align-items:flex-start;
+ gap:5px;
+}
+#plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions,
+#plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions{
+ display:flex;
+ flex-direction:row;
+ flex-wrap:nowrap;
+ justify-content:flex-end;
+ align-items:center;
+ align-self:flex-end;
+ flex:0 0 auto;
+ width:max-content;
+ max-width:100%;
+ min-width:0;
+ margin: auto 0 0 auto;
+ gap:5px;
+}
+#plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions button{
+ flex:0 0 auto;
+ width:auto;
+ min-width:0;
+ min-height:34px;
+ padding:5px 8px;
+ font-size:12px;
+ white-space:nowrap;
+}
+@media(max-width:520px){
+ #plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions{
+  justify-content:flex-end;
+  align-self:flex-end;
+  width:max-content;
+  max-width:100%;
+  margin-left:auto;
+ }
+ #plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions button{
+  flex:0 0 auto;
+  width:auto;
+  padding:5px 8px;
+  font-size:12px;
+ }
+}
+
+/* Keep actions to the right of plan details, bottom-aligned on the SAME row. */
+#plan-panel .plan-quick-list .plan-library-row{
+ display:grid;
+ grid-template-columns:minmax(0,1fr) max-content;
+ grid-template-rows:minmax(0,1fr);
+ align-items:stretch;
+ column-gap:8px;
+ row-gap:0;
+}
+#plan-panel .plan-quick-list .plan-library-row .plan-library-details{
+ grid-column:1;
+ grid-row:1;
+ align-self:start;
+ width:auto;
+ min-width:0;
+ overflow-wrap:anywhere;
+}
+#plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions{
+ grid-column:2;
+ grid-row:1;
+ justify-self:end;
+ align-self:end;
+ margin:0;
+ width:max-content;
+ max-width:none;
+ flex-wrap:nowrap;
+ gap:4px;
+}
+#plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions button{
+ padding:5px 6px;
+ min-height:34px;
+ font-size:11px;
+}
+@media(max-width:520px){
+ #plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions{
+  grid-column:2;
+  grid-row:1;
+  justify-self:end;
+  align-self:end;
+  width:max-content;
+  max-width:none;
+  margin:0;
+ }
+ #plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions button{
+  padding:5px 6px;
+  font-size:11px;
+ }
+}
+
+/* Explicitly anchored plan controls. Overrides older row/grid and mobile wrapping rules. */
+#plan-panel .plan-quick-list .plan-library-row{
+ position:relative;
+ display:block;
+ min-height:120px;
+ padding:10px;
+}
+#plan-panel .plan-quick-list .plan-library-row .plan-library-details{
+ display:flex;
+ flex-direction:column;
+ align-items:flex-start;
+ gap:5px;
+ width:calc(100% - 151px);
+ max-width:calc(100% - 151px);
+ min-width:0;
+ padding:0;
+ margin:0;
+}
+#plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions{
+ position:absolute;
+ right:10px;
+ bottom:10px;
+ left:auto;
+ top:auto;
+ display:flex;
+ flex-direction:row;
+ flex-wrap:nowrap;
+ align-items:center;
+ justify-content:flex-end;
+ width:max-content;
+ max-width:calc(100% - 20px);
+ min-width:0;
+ margin:0;
+ gap:4px;
+}
+#plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions button{
+ flex:0 0 auto;
+ width:auto;
+ min-width:0;
+ padding:5px 6px;
+ font-size:11px;
+ white-space:nowrap;
+}
+@media(max-width:520px){
+ #plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions{
+  position:absolute;
+  right:10px;
+  bottom:10px;
+  left:auto;
+  top:auto;
+  width:max-content;
+  max-width:calc(100% - 20px);
+  margin:0;
+  justify-content:flex-end;
+ }
+}
+
+/* Compact plan list cards without moving the right-bottom action group. */
+#plan-panel .plan-quick-list .plan-library-row{
+ min-height:88px;
+ padding:7px 9px;
+}
+#plan-panel .plan-quick-list .plan-library-row .plan-library-details{
+ gap:3px;
+}
+#plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions{
+ right:9px;
+ bottom:7px;
+}
+#plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions button{
+ min-height:30px;
+ padding:4px 6px;
+}
+@media(max-width:520px){
+ #plan-panel .plan-quick-list .plan-library-row .schedule-plan-actions{
+  right:9px;
+  bottom:7px;
+ }
+}
+
+/* Camp replaces rest/outings. Normal actions keep 3-column alignment. */
+.schedule-action-choices > [data-schedule-action="outing"]{grid-column:1/span 10}
+.schedule-action-choices > [data-schedule-action="camp_rest"]{grid-column:span 15}
+.schedule-action-choices > [data-schedule-action].unavailable{opacity:.4;filter:grayscale(.6);cursor:not-allowed}
+.schedule-friend-outing-art{position:relative;display:block;width:100%;height:100%;aspect-ratio:2/1;overflow:hidden;border-radius:inherit}
+.schedule-friend-outing-art>.schedule-action-image{display:block;width:100%;height:100%;object-fit:fill;border-radius:inherit}
+.schedule-friend-outing-art>.schedule-friend-marker{position:absolute;top:2px;right:2px;width:26%;height:auto;max-width:29px;aspect-ratio:1;object-fit:contain;z-index:2}
+.schedule-action-choices .schedule-action-option:has(>.schedule-friend-outing-art){padding:0;overflow:hidden}
+.schedule-cell-face>.schedule-friend-outing-art{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto}
+.schedule-cell-face:has(>.schedule-friend-outing-art){padding:0;overflow:hidden;border:0}
+.schedule-cell-face>.schedule-friend-outing-art>.schedule-friend-marker{width:24%;max-width:22px;top:1px;right:1px}
+
+/* First three turns use original rest / outing / disabled-race row. */
+.schedule-action-choices.initial-actions > [data-schedule-action="outing"]{grid-column:span 10}
+
+/* Summer-camp rest and race use the same 10-column icon width as normal turns.
+   Center their two choices rather than enlarging them to half the full row. */
+.schedule-action-choices.camp-actions > [data-schedule-action="camp_rest"]{grid-column:6 / span 10}
+.schedule-action-choices.camp-actions > [data-schedule-action="race"]{grid-column:16 / span 10}
+
+#schedule-panel .schedule-training-levels{gap:6px}
+#schedule-panel .schedule-level-head{display:flex;align-items:center;flex-wrap:nowrap;gap:8px;min-width:0}
+#schedule-panel .schedule-level-head>strong{flex:none;white-space:nowrap}
+#schedule-panel .schedule-level-head>.schedule-current-turn{flex:none;margin-left:auto;white-space:nowrap}
+@media(max-width:700px){
+ #schedule-panel .schedule-level-head{gap:4px}
+ #schedule-panel .schedule-level-head>strong{font-size:11px}
+ #schedule-panel .schedule-level-head>.schedule-current-turn{padding:4px;font-size:10px}
+}
+
+/* One shared width for name/title and the full five-button row. */
+#counter-panel .slot .info{--counter-events-width:326px}
+#counter-panel .slot .topline,
+#counter-panel .slot .event-controls{
+ box-sizing:border-box;width:min(100%,var(--counter-events-width));max-width:100%;
+ flex:none;
+}
+#counter-panel .slot .topline .choices,
+#counter-panel .slot .topline .card-title-line{min-width:0;width:100%}
+#counter-panel .slot .topline .card-name-text{min-width:0}
+#counter-reset-footer{justify-content:flex-start}
+@media(max-width:420px){#counter-panel .slot .info{--counter-events-width:287px}}
+
+/* Override the legacy reset-button auto margin as well as footer alignment. */
+#workspace #counter-panel #counter-reset-footer{justify-content:flex-start}
+#workspace #counter-panel #counter-reset-footer #reset{
+ margin-left:0;margin-right:auto;order:-1;align-self:flex-end;
+}
+#workspace #counter-panel #counter-reset-footer .reset-popup-option{
+ margin-left:auto;margin-right:0;order:0;
+}
+
+/* Do not scale event buttons when the scenario frame is expanded.
+   On desktop, five 62px square buttons and four 4px gaps span 326px. */
+@media(min-width:851px){
+ #workspace #counter-panel .slot .info{--counter-events-width:326px}
+ #workspace #counter-panel .event-controls{
+  width:min(100%,326px);max-width:326px;flex-wrap:nowrap;gap:4px;
+ }
+ #workspace #counter-panel .event-controls button[data-step],
+ #workspace #counter-panel .event-controls button[data-random]{
+  flex:0 0 62px;width:62px;min-width:62px;max-width:62px;
+  height:62px;min-height:62px;max-height:62px;aspect-ratio:1;
+ }
+ #workspace #counter-panel .slot .topline{width:min(100%,326px);max-width:326px}
+}
+
+/* Island training is a sixth training action, visually matching PR activity. */
+.schedule-action-choices.with-sixth-training > [data-schedule-action="island_train"]{grid-column:span 5}
+.schedule-action-choices [data-schedule-action="island_train"]{background:#263b55;border-color:#435a76}
+.schedule-action-choices [data-schedule-action="island_train"].selected{background:#276e5a;border-color:#6fd5b2}
+.schedule-action-choices .schedule-action-option[data-schedule-action="island_train"] > .schedule-action-image{
+ width:36px;height:36px;max-width:100%;max-height:100%;aspect-ratio:1;object-fit:contain;border-radius:0
+}
+
+/* Non-race objectives are deadline periods; overlays do not change grid sizing. */
+.schedule-year-grid{position:relative}
+.schedule-goal-period-outline:not(svg){
+ position:absolute;pointer-events:none;z-index:4;border:2px solid #e7b54f;
+ border-radius:7px;background:rgba(231,181,79,.045);
+ box-shadow:0 0 0 1px rgba(35,25,9,.2);box-sizing:border-box
+}
+.schedule-cell.has-goal:not(.locked-goal) .schedule-cell-face{border-color:#e7b54f}
+.schedule-cell.has-goal:not(.locked-goal) .schedule-goal-marker{background:#70603b}
+
+
+
+/* Current turn: show the planned action as a reference, never as a completed record. */
+.schedule-cell.pending-plan .schedule-cell-face{position:relative;border-style:dashed;border-color:#9da8ca}
+.schedule-cell.pending-plan .schedule-cell-face>.schedule-action-image,
+.schedule-cell.pending-plan .schedule-cell-face>.schedule-race-banner,
+.schedule-cell.pending-plan .schedule-cell-face>.schedule-type-icon,
+.schedule-cell.pending-plan .schedule-cell-face>.schedule-friend-outing-art,
+.schedule-cell.pending-plan .schedule-cell-face>.schedule-emoji-icon{opacity:.6}
+
+
+/* Remove desktop footer minimum height left after moving save into the header. */
+@media(min-width:851px){#workspace #schedule-reset-footer{padding:0;min-height:0;align-items:center}}
+
+
+.picker-card .picker-noimage{padding:3px;overflow-wrap:anywhere;overflow:auto;line-height:1.3}
