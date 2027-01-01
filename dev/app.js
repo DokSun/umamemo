@@ -798,11 +798,13 @@ function scheduleFinishPlanEdit(save=false){
    const previous={name:entry.name,schedule:entry.schedule};
    entry.name=name;entry.schedule=normalizeSchedule(scheduleCurrent);
    if(!saveSchedulePlans()){Object.assign(entry,previous);return}
+   planPreviewId=entry.id;
   }else{
    if(schedulePlans.length>=50)return toast('계획은 최대 50개까지 저장할 수 있습니다');
    const entry={id:String(Date.now())+'-'+Math.random().toString(36).slice(2),name,schedule:normalizeSchedule(scheduleCurrent)};
    schedulePlans.push(entry);
    if(!saveSchedulePlans()){schedulePlans.pop();return}
+   planPreviewId=entry.id;
   }
  }
  const updatedActivePlan=save&&scheduleEditingPlan.id&&scheduleEditingPlan.id===scheduleActivePlanId
@@ -1230,7 +1232,7 @@ function renderPlanPreview(){
  if(!root)return;
  const plan=schedulePlans.find(p=>p.id===planPreviewId);
  if(!plan){
-  root.innerHTML='<p class="plan-preview-placeholder">계획 항목을 클릭하면 여기에 일정이 표시됩니다.</p>';
+  root.innerHTML='<p class="plan-preview-placeholder">목록에서 계획을 누르면 일정을 확인하고 코드나 이미지로 공유할 수 있습니다.</p>';
   return;
  }
  const source=plan.schedule;
@@ -1253,7 +1255,7 @@ function renderPlanPreview(){
  const tabs='<div class="plan-preview-year-tabs" role="tablist" aria-label="미리보기 연도">'
   +SCHEDULE_YEAR_ORDER.map(year=>'<button type="button" role="tab" data-plan-preview-year="'+year+'" aria-selected="'+(planPreviewYear===year)+'" class="'+(planPreviewYear===year?'active':'')+'">'+SCHEDULE_YEAR_KO[year]+'</button>').join('')
   +'</div>';
- root.innerHTML='<div class="plan-preview-title"><strong>'+escapeHTML(plan.name)+'</strong><small>'+escapeHTML(scheduleCharacterLabel(source.character))+' · '+escapeHTML(scheduleScenarioLabel(source.scenario))+'</small></div>'+tabs+'<div class="plan-preview-years" data-active-preview-year="'+planPreviewYear+'">'+sections+'</div>';
+ root.innerHTML='<div class="plan-preview-title"><strong>'+escapeHTML(plan.name)+'</strong><small>'+escapeHTML(scheduleCharacterLabel(source.character))+' · '+escapeHTML(scheduleScenarioLabel(source.scenario))+'</small></div><div class="plan-share-actions"><button type="button" id="plan-copy">코드 복사</button><button type="button" id="plan-capture">스크린샷</button></div>'+tabs+'<div class="plan-preview-years" data-active-preview-year="'+planPreviewYear+'">'+sections+'</div>';
 }
 function renderPlanPanel(){
  const root=$('plan-quick-list');
