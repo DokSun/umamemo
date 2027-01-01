@@ -705,7 +705,9 @@ body.schedule-dialog-open{overflow:hidden}
 
 /* PR activity shares the native 128x128 format of the five supplied training icons. */
 .schedule-action-choices .schedule-action-option[data-schedule-action="pr"] > .schedule-action-image{width:36px;height:36px;max-width:100%;max-height:100%;aspect-ratio:1;object-fit:contain}
-.schedule-cell-face > .schedule-action-image[src*="pr-training-matched.svg"]{position:relative;inset:auto;width:36px;height:36px;max-width:100%;max-height:100%;aspect-ratio:1;object-fit:contain;flex:none;border-radius:0}
+.schedule-cell-face > .schedule-action-image[src*="pr-training-matched.svg"],
+.schedule-cell-face > .schedule-action-image[src$="island-training.svg"],
+#plan-panel .plan-preview-face.schedule-cell-face > .schedule-action-image[src$="island-training.svg"]{position:relative;inset:auto;width:36px;height:36px;max-width:100%;max-height:100%;aspect-ratio:1;object-fit:contain;flex:none;border-radius:0}
 
 /* Optional guidance plan: planned turns appear only when actual turn has no record. */
 #schedule-panel .schedule-plan-edit-bar[hidden]{display:none!important}
@@ -725,11 +727,27 @@ body.schedule-dialog-open{overflow:hidden}
 .schedule-level-head label{font-size:11px;display:flex;align-items:center;gap:6px;color:#c1d3e7}
 #schedule-completed-turn{min-width:130px;max-width:190px;font-size:11px;min-height:32px;padding:5px 7px;background:#0f2238;color:#eef6ff;border:1px solid #627a98;border-radius:6px}
 .schedule-training-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
-.schedule-level-item{min-width:0;display:flex;align-items:center;flex-direction:column;gap:3px;border:1px solid #3f5672;border-radius:7px;padding:7px 2px;background:#263c55}
+.schedule-level-item[data-level="1"]{--level:#87d635;--shade:#498c1d}
+.schedule-level-item[data-level="2"]{--level:#42b5fc;--shade:#2268bd}
+.schedule-level-item[data-level="3"]{--level:#ffab32;--shade:#ca6414}
+.schedule-level-item[data-level="4"]{--level:#ff679f;--shade:#cb3265}
+.schedule-level-item[data-level="5"]{--level:#bf80ff;--shade:#8242c9}
+.schedule-level-item{
+ min-width:0;display:flex;align-items:center;flex-direction:column;gap:3px;
+ border:1px solid var(--shade);border-radius:7px;padding:6px 2px;
+ background:linear-gradient(155deg,var(--shade),#203148 85%);
+ color:white;text-shadow:0 1px 2px #101529;
+}
 .schedule-level-item .schedule-level-type-icon{flex:none}
 .schedule-level-name{font-size:10px;white-space:nowrap}
-.schedule-level-item strong{font-size:16px;color:#faf6de}
-.schedule-level-item small{font-size:10px;color:#bed0e5}
+.schedule-level-item strong{
+ display:block;box-sizing:border-box;width:min(100%,62px);border-radius:6px;
+ text-align:center;font-size:16px;line-height:1.25;font-weight:900;white-space:nowrap;
+ background:var(--level);color:white;box-shadow:inset 0 1px #ffffff55,0 2px 0 var(--shade);
+ text-shadow:0 1px 1px #30233c;
+ -webkit-text-stroke:2px #2e1c43b3;paint-order:stroke fill;
+}
+.schedule-level-item small{font-size:10px;color:#fff}
 .schedule-training-note{margin:0;font-size:11px;color:#c0cee0;line-height:1.35}
 
 /* Sequential run recording; editing a saved plan is unrestricted. */

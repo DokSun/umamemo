@@ -427,7 +427,7 @@ const SCHEDULE_ACTIONS={
 // Entries are merged with the shared actions without replacing existing IDs.
 const SCHEDULE_SCENARIO_ACTIONS={
  basic:{},
- island:{island_train:{label:'섬트레',image:'./assets/ui/pr-training-matched.svg',unlocksAt:3}},
+ island:{island_train:{label:'섬트레',image:'./assets/ui/island-training.svg',unlocksAt:3}},
  onsen:{pr:{label:'PR활동',image:'./assets/ui/pr-training-matched.svg',unlocksAt:3}}
 };
 // The nine original Onsen excavation icons are arranged in the order uploaded.
@@ -687,7 +687,7 @@ function renderScheduleTrainingLevels(){
  const current=scheduleCurrentTurn(),completed=current-1;
  $('schedule-current-turn').textContent=scheduleProgressLabel(current);
  const status=TrainingLevels.calculate(scheduleCurrent,completed);
- $('schedule-training-grid').innerHTML=status.levels.map(e=>`<div class="schedule-level-item" aria-label="${e.label} Lv.${e.level}, 일반 훈련 ${e.count}회"><span class="type-icon type-icon-${e.type} schedule-level-type-icon" aria-hidden="true"></span><span class="schedule-level-name">${e.label}</span><strong>Lv.${e.level}</strong><small>${status.summerCamp?'합숙':e.baseLevel===5?'MAX':e.count%4+'/4회'}</small></div>`).join('');
+ $('schedule-training-grid').innerHTML=status.levels.map(e=>`<div class="schedule-level-item" data-level="${e.level}" aria-label="${e.label} Lv.${e.level}, 일반 훈련 ${e.count}회"><span class="type-icon type-icon-${e.type} schedule-level-type-icon" aria-hidden="true"></span><span class="schedule-level-name">${e.label}</span><strong>Lv.${e.level}</strong><small>${status.summerCamp?'합숙':e.baseLevel===5?'MAX':e.count%4+'/4회'}</small></div>`).join('');
 }
 // The selected plan is an editable starting snapshot, not a display overlay.
 function scheduleInitialRun(){
