@@ -170,6 +170,7 @@ function initSettings(){
  $('plan-edit-scenario').addEventListener('change',e=>{
   if(!scheduleEditingPlan||!Object.hasOwn(SCHEDULE_SCENARIO_ACTIONS,e.target.value))return;
   scheduleCurrent.scenario=e.target.value;
+  if(scheduleCurrent.scenario==='no_ura'&&scheduleCurrent.year==='ura')scheduleCurrent.year='senior';
   // Preserve all compatible actions, but drop scenario-only commands when
   // switching to a scenario that doesn't offer them.
   const normalized=normalizeSchedule(scheduleCurrent);
@@ -280,10 +281,15 @@ function applyUiTexts(){
 
 // Schedule: 24 turns per year, reusable plans and expandable scenario actions.
 // Character goals are fixed using the local career database.
-const SCHEDULE_YEARS={junior:1,classic:1,senior:1};
+const SCHEDULE_YEARS={junior:24,classic:24,senior:24,ura:6};
 let scheduleDb={characters:[],races:[]};
-const SCHEDULE_YEAR_ORDER=['junior','classic','senior'];
-const SCHEDULE_YEAR_KO={junior:'주니어',classic:'클래식',senior:'시니어'};
+const SCHEDULE_YEAR_ORDER=Object.keys(SCHEDULE_YEARS);
+const SCHEDULE_YEAR_KO={junior:'주니어',classic:'클래식',senior:'시니어',ura:'URA'};
+const URA_DATES=['예선 전','예선','준결승 전','준결승','결승 전','결승'];
+function scheduleYears(source){return source.scenario==='no_ura'?SCHEDULE_YEAR_ORDER.slice(0,3):SCHEDULE_YEAR_ORDER}
+function scheduleLength(source=scheduleCurrent){return source.scenario==='no_ura'?72:78}
+function scheduleDate(year,i){return year==='ura'?URA_DATES[i]:(1+Math.floor(i/2))+'월 '+(i%2?'후반':'전반')}
+
 function scheduleGlobalTurn(year,halfMonthIndex){return SCHEDULE_YEAR_ORDER.indexOf(year)*24+halfMonthIndex+1}
 const characterIndex=new Map(),racesByTurn=new Map();
 function indexSchedule(){
@@ -306,6 +312,10 @@ function scheduleCharacterLabel(value){
  return findScheduleCharacter(value)?.ko||(!/^uma-\d+$/.test(value)?value:'캐릭터 정보 불러오는 중');
 }
 function scheduleGoalAt(year,i,source=scheduleCurrent){
+ if(year==='ura'){
+  if(source.scenario==='no_ura'||i%2===0)return null;
+  return {t:73+i,ura:true,o:[{n:URA_DATES[i],ko:URA_DATES[i],g:'URA',d:'URA 파이널즈 · 1착'}]};
+ }
  const character=findScheduleCharacter(source.character);
  if(!character)return null;
  const turn=scheduleGlobalTurn(year,i);
@@ -358,7 +368,7 @@ function scheduleGoalName(o){return scheduleRaceKoNames[o?.n]||o?.ko||o?.n||''}
 function scheduleGoalDetailHtml(goal){
  if(!goal)return '';
  const list=goal.o.map(o=>{
-  const hasRace=!!(o.track||o.m||o.g);
+  const hasRace=!goal.ura&&!!(o.track||o.m||o.g);
   const title=escapeHTML(scheduleGoalName(o));
   const details=hasRace?describeRace(o):o.d||'레이스 외 목표 또는 상세 정보 미등록';
   const fan=o.f?' · 필요 팬 '+Number(o.f).toLocaleString():'';
@@ -367,7 +377,7 @@ function scheduleGoalDetailHtml(goal){
  return '<div class="schedule-goal-heading">'+(goal.c?'선택 목표':'육성 목표')+'</div>'+list;
 }
 function scheduleScenarioLabel(id){
- return id==='onsen'?'극락♪ 유코마 온천향':id==='island'?'무인도에 어서 오세요 -DESIGN YOUR ISLAND-':'기본';
+ return id==='no_ura'?'기본 (URA 없음)':id==='onsen'?'극락♪ 유코마 온천향':id==='island'?'무인도에 어서 오세요 -DESIGN YOUR ISLAND-':'기본';
 }
 const renderedOptions=new WeakMap();
 function renderScheduleCharacterOptionsFor(selector,characterValue){
@@ -433,7 +443,7 @@ const SCHEDULE_ACTIONS={
 // Each scenario may define its own extra actions in this registry later.
 // Entries are merged with the shared actions without replacing existing IDs.
 const SCHEDULE_SCENARIO_ACTIONS={
- basic:{},
+ basic:{},no_ura:{},
  island:{island_train:{label:'섬트레',image:'./assets/ui/island-training.svg',unlocksAt:3}},
  onsen:{pr:{label:'PR활동',image:'./assets/ui/pr-training-matched.svg',unlocksAt:3}}
 };
@@ -447,6 +457,7 @@ const SCHEDULE_ONSEN_UNLOCK_TURNS=[3,3,3,25,25,25,25,49,66];
 const SCHEDULE_ONSEN_DIGS=Object.fromEntries(SCHEDULE_ONSEN_SPRITE_ORDER.map((spriteIndex,i)=>['dig'+(i+1),{label:'온천 '+(i+1),spriteIndex,unlocksAt:SCHEDULE_ONSEN_UNLOCK_TURNS[i]}]));
 function scheduleOnsenUnlocked(id,year,i){
  const dig=SCHEDULE_ONSEN_DIGS[id];
+ if(year==='ura'&&dig)return false;
  return !dig||scheduleGlobalTurn(year,i)>=dig.unlocksAt;
 }
 // Digging is a single turn-local marker, not a start/completion state machine.
@@ -512,6 +523,7 @@ function scheduleAvailableActions(scenario='basic'){
 // Classic/senior July-August camp; future junior-specific camp rules remain separate.
 function scheduleIsSummerCamp(year,i,scenario){return (year==='classic'||year==='senior')&&i>=12&&i<=15;}
 function scheduleActionVisible(key,action,year,i,scenario){
+ if(year==='ura'&&key==='race')return false;
  if(!scheduleActionUnlocked(action,year,i))return false;
  if(scheduleIsSummerCamp(year,i,scenario))return !['rest','outing','friend_outing'].includes(key);
  if(key==='camp_rest')return false;
@@ -520,7 +532,7 @@ function scheduleActionVisible(key,action,year,i,scenario){
 }
 function scheduleActionDisabled(key,year,i){return key==='race'&&year==='junior'&&i<=12;}
 function scheduleFriendOutingCount(excludeYear=null,excludeTurn=null){
- return SCHEDULE_YEAR_ORDER.reduce((sum,year)=>sum+scheduleCurrent.turns[year].filter((v,i)=>v==='friend_outing'&&!(year===excludeYear&&i===excludeTurn)).length,0);
+ return scheduleYears(scheduleCurrent).reduce((sum,year)=>sum+scheduleCurrent.turns[year].filter((v,i)=>v==='friend_outing'&&!(year===excludeYear&&i===excludeTurn)).length,0);
 }
 // A scenario-specific command can be used from its unlock turn onward.
 function scheduleActionUnlocked(action,year,i){
@@ -536,7 +548,7 @@ function scheduleEnsureScenarioData(source,scenario){
  if(!Object.hasOwn(source.scenarioData,scenario))source.scenarioData[scenario]={events:{}};
  return source.scenarioData[scenario];
 }
-function scheduleSlots(year){return 24}
+function scheduleSlots(year){return SCHEDULE_YEARS[year]}
 function emptySchedule(){
  return {dataVersion:SCHEDULE_DATA_VERSION,character:'',year:'junior',scenario:'basic',turns:Object.fromEntries(Object.keys(SCHEDULE_YEARS).map(year=>[year,Array(scheduleSlots(year)).fill(null)])),selectedRaces:{},scenarioData:{}};
 }
@@ -550,11 +562,12 @@ function normalizeSchedule(raw){
  // An explicit new-format onsen namespace takes precedence over legacy fields.
  const rawData=raw.scenarioData&&typeof raw.scenarioData==='object'&&!Array.isArray(raw.scenarioData)?raw.scenarioData:{};
  const rawOnsen=rawData.onsen&&typeof rawData.onsen==='object'&&!Array.isArray(rawData.onsen)?rawData.onsen:null;
+ if(result.year==='ura'&&result.scenario==='no_ura')result.year='senior';
  const rawOnsenEvents=rawOnsen?rawOnsen.events:raw.scenarioEvents;
  const onsenEvents={};
  if(rawOnsenEvents&&typeof rawOnsenEvents==='object'&&!Array.isArray(rawOnsenEvents)){
   for(const [key,events] of Object.entries(rawOnsenEvents)){
-   if(!/^(junior|classic|senior)-([0-9]|1[0-9]|2[0-3])$/.test(key)||!Array.isArray(events))continue;
+   if(!/^(?:(?:junior|classic|senior)-(?:[0-9]|1[0-9]|2[0-3])|ura-[0-5])$/.test(key)||!Array.isArray(events)||key.startsWith('ura-')&&result.scenario==='no_ura')continue;
    const [eventYear,eventTurnText]=key.split('-');
    const eventTurn=Number(eventTurnText);
    // Legacy completion markers (doneN) are not converted into extra choices.
@@ -567,7 +580,7 @@ function normalizeSchedule(raw){
  }
  // The second turn of a ticket effect cannot activate another ticket.
  for(const year of SCHEDULE_YEAR_ORDER){
-  for(let i=0;i<24;i++){
+  for(let i=0;i<scheduleSlots(year);i++){
    const key=scheduleTurnEventKey(year,i);
    let events=onsenEvents[key];
    if(!events)continue;
@@ -593,8 +606,9 @@ function normalizeSchedule(raw){
   // Old junior schedules started at April (18 turns): shift to Jan-Dec,
   // keeping saved April-December actions in their original calendar dates.
   const migrated=year==='junior'&&entries.length===18?[...Array(6).fill(null),...entries]:entries;
-  result.turns[year]=Array.from({length:24},(_,i)=>{
+  result.turns[year]=Array.from({length:scheduleSlots(year)},(_,i)=>{
    const action=migrated[i];
+   if(year==='ura'&&(result.scenario==='no_ura'||i%2===1||action==='race'||action==='camp_rest'))return null;
    if(action==='race'&&year==='junior'&&i<=12)return null;
    if(Object.hasOwn(allowed,action)&&scheduleActionUnlocked(allowed[action],year,i))return action;
    if(Object.hasOwn(LEGACY_SCHEDULE_ACTIONS,action))return action;
@@ -628,15 +642,16 @@ let scheduleEditingPlan=null, scheduleRunBeforeEdit=null;
 function scheduleReadRecordedTurns(){
  try{
   const raw=devStorage.getItem(scheduleKey('recorded-turns-v2'));
-  if(raw!==null){const data=JSON.parse(raw);if(Array.isArray(data))return Array.from({length:72},(_,i)=>data[i]===true)}
+  if(raw!==null){const data=JSON.parse(raw);if(Array.isArray(data))return Array.from({length:78},(_,i)=>data[i]===true)}
   const count=Math.max(0,Math.min(72,Math.trunc(Number(devStorage.getItem(scheduleKey('completed-turns')))||0)));
-  return Array.from({length:72},(_,i)=>i<count);
- }catch(e){return Array(72).fill(false)}
+  return Array.from({length:78},(_,i)=>i<count);
+ }catch(e){return Array(78).fill(false)}
 }
 let scheduleRecordedTurns=scheduleReadRecordedTurns();
+if(scheduleCompletedPrefix()===72&&scheduleLength()===78)scheduleCurrent.year='ura';
 function scheduleCompletedPrefix(){
  const first=scheduleRecordedTurns.findIndex(done=>!done);
- return first<0?72:first;
+ return Math.min(scheduleLength(),first<0?78:first);
 }
 function scheduleCurrentTurn(){return scheduleCompletedPrefix()+1}
 function scheduleIsRecorded(year,i){return scheduleRecordedTurns[scheduleGlobalTurn(year,i)-1]===true}
@@ -652,7 +667,7 @@ function scheduleSaveRecordedTurns(){
 }
 function scheduleResetRecordedTurns(){
  counterClearFriendOutingLinks();
- scheduleRecordedTurns=Array(72).fill(false);
+ scheduleRecordedTurns=Array(78).fill(false);
  scheduleSaveRecordedTurns();
 }
 function scheduleTurnEditable(year,i){
@@ -662,17 +677,17 @@ function scheduleTurnEditable(year,i){
 function scheduleCompleteTurn(year,i){
  if(scheduleEditingPlan)return;
  const turn=scheduleGlobalTurn(year,i);
- if(turn!==scheduleCurrentTurn())return;
+ if(turn>scheduleLength()||turn!==scheduleCurrentTurn())return;
  scheduleRecordedTurns[turn-1]=true;
  scheduleSaveRecordedTurns();
- if(turn<72)scheduleCurrent.year=SCHEDULE_YEAR_ORDER[Math.floor(turn/24)];
+ if(turn<scheduleLength())scheduleCurrent.year=SCHEDULE_YEAR_ORDER[Math.floor(turn/24)];
  saveScheduleCurrent();
 }
 function scheduleProgressLabel(turn){
- if(turn>72)return '육성 완료 · 72/72턴';
+ const total=scheduleLength();
+ if(turn>total)return '육성 완료 · '+total+'/'+total+'턴';
  const year=SCHEDULE_YEAR_ORDER[Math.floor((turn-1)/24)];
- const i=(turn-1)%24;
- return SCHEDULE_YEAR_KO[year]+' '+(Math.floor(i/2)+1)+'월 '+(i%2===0?'전반':'후반')+' · '+turn+'/72턴';
+ return SCHEDULE_YEAR_KO[year]+' '+scheduleDate(year,(turn-1)%24)+' · '+turn+'/'+total+'턴';
 }
 function renderScheduleTrainingLevels(){
  const panel=$('schedule-training-levels');
@@ -702,7 +717,7 @@ function scheduleMigratePreviousGuide(){
  const key=scheduleKey('initial-plan-migrated-v2');
  try{if(devStorage.getItem(key)==='done')return}catch(e){}
  const merged=normalizeSchedule(scheduleCurrent);
- for(const year of SCHEDULE_YEAR_ORDER)for(let i=0;i<24;i++){
+ for(const year of SCHEDULE_YEAR_ORDER)for(let i=0;i<scheduleSlots(year);i++){
   const k=scheduleTurnEventKey(year,i);
   if(merged.turns[year][i]||scheduleScenarioTurnEvents(merged,'onsen',year,i).length)continue;
   const act=plan.turns[year]?.[i];
@@ -729,7 +744,7 @@ function scheduleApplyPlanToUnrecordedTurns(plan){
   next.year='junior';
  }
  for(const year of SCHEDULE_YEAR_ORDER){
-  for(let i=0;i<24;i++){
+  for(let i=0;i<scheduleSlots(year);i++){
    if(scheduleIsRecorded(year,i))continue;
    const key=scheduleTurnEventKey(year,i);
    next.turns[year][i]=baseline.turns[year][i];
@@ -760,7 +775,7 @@ function scheduleRecordedPlanSnapshot(){
  snapshot.character=scheduleCurrent.character;
  snapshot.scenario=scheduleCurrent.scenario;
  for(const year of SCHEDULE_YEAR_ORDER){
-  for(let i=0;i<24;i++){
+  for(let i=0;i<scheduleSlots(year);i++){
    if(!scheduleIsRecorded(year,i))continue;
    const key=scheduleTurnEventKey(year,i);
    snapshot.turns[year][i]=scheduleCurrent.turns[year][i];
@@ -873,6 +888,7 @@ function renderSchedule(){
   $('schedule-panel').hidden=!scheduleEditingPlan;
  }
  if(layout.tool==='plan'&&!scheduleEditingPlan)renderPlanPanel();
+ if(scheduleCurrent.scenario==='no_ura'&&scheduleCurrent.year==='ura')scheduleCurrent.year='senior';
  const activeYear=scheduleCurrent.year;
  // The global header and common settings always describe the active *recorded*
  // cultivation, never a plan draft being edited.
@@ -895,16 +911,17 @@ function renderSchedule(){
  $('schedule-reset').hidden=!shouldShowScheduleReset();
  $('schedule-panel').classList.toggle('editing-plan',!!scheduleEditingPlan);
  $('schedule-panel').querySelectorAll('[data-schedule-year]').forEach(btn=>{
+  btn.hidden=btn.dataset.scheduleYear==='ura'&&scheduleCurrent.scenario==='no_ura';
   const active=btn.dataset.scheduleYear===activeYear;
   btn.classList.toggle('active',active);
   btn.setAttribute('aria-selected',String(active));
  });
  renderScheduleTrainingLevels();
  const currentTurn=scheduleCurrentTurn();
- $('schedule-grid').innerHTML=SCHEDULE_YEAR_ORDER.map(year=>{
+ $('schedule-grid').innerHTML=scheduleYears(scheduleCurrent).map(year=>{
   const cells=scheduleCurrent.turns[year].map((action,i)=>{
     const source=scheduleCurrent;
-   const month=1+Math.floor(i/2),half=i%2===0?'전반':'후반';
+   const date=scheduleDate(year,i);
    const globalTurn=scheduleGlobalTurn(year,i);
    const recorded=!scheduleEditingPlan&&scheduleIsRecorded(year,i);
    const current=!scheduleEditingPlan&&globalTurn===currentTurn;
@@ -928,9 +945,9 @@ function renderSchedule(){
    const raceTitle=''; // Non-goal race names are not shown in cultivation plans.
    const title=goal&&scheduleGoalRequiresRace(goal)?'고정 목표 레이스':pendingPlan?'계획(미기록): '+label:label;
     
-   return `<button type="button" class="schedule-cell ${visibleAction&&!pendingPlan?'filled':''} ${pendingPlan?'pending-plan':''} ${seasonal?'seasonal':''} ${goal?'has-goal'+(scheduleGoalRequiresRace(goal)?' locked-goal':''):''} ${current?'current-turn':''} ${recorded?'recorded-turn':''} ${future?'future-turn':''}" data-schedule-year-cell="${year}" data-schedule-turn="${i}" ${future?'disabled':''} aria-label="${SCHEDULE_YEAR_KO[year]} ${month}월 ${half}: ${escapeHTML(title+goalTitle+raceTitle+(extraTitle?' · '+extraTitle:''))}"><span class="schedule-cell-face">${icon}${mark}${extras}</span><span class="schedule-cell-label">${month}월 ${half}</span></button>`;
+   return `<button type="button" class="schedule-cell ${visibleAction&&!pendingPlan?'filled':''} ${pendingPlan?'pending-plan':''} ${seasonal?'seasonal':''} ${goal?'has-goal'+(scheduleGoalRequiresRace(goal)?' locked-goal':''):''} ${current?'current-turn':''} ${recorded?'recorded-turn':''} ${future?'future-turn':''}" data-schedule-year-cell="${year}" data-schedule-turn="${i}" ${future?'disabled':''} aria-label="${SCHEDULE_YEAR_KO[year]} ${date}: ${escapeHTML(title+goalTitle+raceTitle+(extraTitle?' · '+extraTitle:''))}"><span class="schedule-cell-face">${icon}${mark}${extras}</span><span class="schedule-cell-label">${date}</span></button>`;
   }).join('');
-  return `<section class="schedule-year-section ${year===activeYear?'active':''}" aria-label="${SCHEDULE_YEAR_KO[year]} 일정"><h3 class="schedule-year-heading">${SCHEDULE_YEAR_KO[year]}</h3><div class="schedule-year-grid">${cells}</div></section>`;
+  return `<section data-period="${year}" class="schedule-year-section ${year===activeYear?'active':''}" aria-label="${SCHEDULE_YEAR_KO[year]} 일정"><h3 class="schedule-year-heading">${year==='ura'?'URA 파이널즈':SCHEDULE_YEAR_KO[year]}</h3><div class="schedule-year-grid">${cells}</div></section>`;
  }).join('');
  queueGoalPeriods();
 }
@@ -1051,8 +1068,8 @@ $('schedule-grid').addEventListener('click',e=>{
  if(!scheduleTurnEditable(year,clickedTurn))return toast('현재 턴부터 순서대로 기록해 주세요');
  scheduleCurrent.year=year;
  scheduleTurn=clickedTurn;
- const month=1+Math.floor(scheduleTurn/2);
- $('schedule-action-title').textContent=SCHEDULE_YEAR_KO[year]+' '+month+'월 '+(scheduleTurn%2===0?'전반':'후반');
+ const date=scheduleDate(year,scheduleTurn);
+ $('schedule-action-title').textContent=SCHEDULE_YEAR_KO[year]+' '+date;
  const goal=scheduleGoalAt(year,scheduleTurn);
  const detail=$('schedule-goal-detail');
  detail.hidden=!goal;
@@ -1061,7 +1078,7 @@ $('schedule-grid').addEventListener('click',e=>{
  $('schedule-onsen-panel').hidden=scheduleCurrent.scenario!=='onsen'||scheduleGlobalTurn(year,scheduleTurn)<3;
  $('schedule-action-backdrop').querySelector('.schedule-action-modal').classList.toggle('has-scenario',scheduleCurrent.scenario==='onsen'&&scheduleGlobalTurn(year,scheduleTurn)>=3);
  if(scheduleCurrent.scenario==='onsen')renderScheduleOnsenControls(year,scheduleTurn);
- $('schedule-action-title').textContent=(readOnly?'목표 · ':'')+SCHEDULE_YEAR_KO[year]+' '+month+'월 '+(scheduleTurn%2===0?'전반':'후반');
+ $('schedule-action-title').textContent=(readOnly?'목표 · ':'')+SCHEDULE_YEAR_KO[year]+' '+date;
  $('schedule-action-choices').hidden=readOnly;
  $('schedule-race-picker').hidden=readOnly;
  // Only the latest recorded turn may be reset; all past recorded actions
@@ -1108,6 +1125,7 @@ $('schedule-grid').addEventListener('click',e=>{
  openScheduleDialog('schedule-action-backdrop');
 });
 function renderScheduleOnsenControls(year,i){
+ $('schedule-onsen-options').closest('.schedule-onsen-dig-area').hidden=year==='ura';
  const events=scheduleOnsenEvents(year,i);
  const selectedDig=events.find(id=>Object.hasOwn(SCHEDULE_ONSEN_DIGS,id));
  $('schedule-onsen-options').innerHTML=Object.entries(SCHEDULE_ONSEN_DIGS).map(([id,entry])=>{
@@ -1151,11 +1169,16 @@ $('schedule-onsen-panel').addEventListener('click',e=>{
 });
 $('schedule-scenario').addEventListener('change',e=>{
  if(!Object.hasOwn(SCHEDULE_SCENARIO_ACTIONS,e.target.value))return;
+ if(e.target.value==='no_ura'&&scheduleRecordedTurns.slice(72).some(Boolean)){
+  e.target.value=scheduleCurrent.scenario;return toast('URA 기록을 먼저 초기화해 주세요.');
+ }
  if(!scheduleEditingPlan&&scheduleCompletedPrefix()>0&&!confirm('육성 시나리오를 변경하면 현재 육성의 시나리오 설정이 변경됩니다. 계속할까요?')){
   e.target.value=scheduleCurrent.scenario;
   return;
  }
  scheduleCurrent.scenario=e.target.value;
+ if(scheduleCurrent.scenario==='no_ura'&&scheduleCurrent.year==='ura')scheduleCurrent.year='senior';
+ if(scheduleLength()===78&&scheduleCompletedPrefix()===72)scheduleCurrent.year='ura';
  if(!scheduleEditingPlan&&scheduleActivePlanId&&e.target.value!==scheduleActivePlan()?.schedule.scenario)scheduleSetActivePlan('');
  saveScheduleCurrent();renderSchedule();
 });
@@ -1236,7 +1259,9 @@ function renderPlanPreview(){
   return;
  }
  const source=plan.schedule;
- const sections=SCHEDULE_YEAR_ORDER.map(year=>{
+ const periods=scheduleYears(source);
+ if(!periods.includes(planPreviewYear))planPreviewYear='junior';
+ const sections=periods.map(year=>{
   const cells=source.turns[year].map((action,i)=>{
    const goal=scheduleGoalAt(year,i,source);
    // Non-goal race selection is intentionally unspecified in cultivation plans.
@@ -1246,14 +1271,14 @@ function renderPlanPreview(){
    const marker=goal?'<span class="schedule-goal-marker" aria-hidden="true">'+(scheduleGoalRequiresRace(goal)?goal.c?'선택 목표':'목표':'기한')+'</span>':'';
    const badges=scheduleOnsenBadges(year,i,source);
    const seasonal=scheduleIsPrepTurn(year,i);
-   const month=1+Math.floor(i/2),half=i%2===0?'전반':'후반';
+   const date=scheduleDate(year,i);
    const title=goal?'목표: '+goal.o.map(scheduleGoalName).join(' / '):info?.label||'미지정';
-   return '<div class="plan-preview-cell schedule-cell '+(action?'filled ':'')+(goal?'has-goal'+(scheduleGoalRequiresRace(goal)?' locked-goal':'')+' ':'')+(seasonal?'seasonal':'')+'" title="'+escapeHTML(SCHEDULE_YEAR_KO[year]+' '+month+'월 '+half+' · '+title)+'"><div class="plan-preview-face schedule-cell-face">'+icon+marker+badges+'</div><small class="schedule-cell-label">'+month+'월 '+half+'</small></div>';
+   return '<div class="plan-preview-cell schedule-cell '+(action?'filled ':'')+(goal?'has-goal'+(scheduleGoalRequiresRace(goal)?' locked-goal':'')+' ':'')+(seasonal?'seasonal':'')+'" title="'+escapeHTML(SCHEDULE_YEAR_KO[year]+' '+date+' · '+title)+'"><div class="plan-preview-face schedule-cell-face">'+icon+marker+badges+'</div><small class="schedule-cell-label">'+date+'</small></div>';
   }).join('');
-  return '<section class="plan-preview-year"><h4>'+SCHEDULE_YEAR_KO[year]+'</h4><div class="plan-preview-cells">'+cells+'</div></section>';
+  return '<section class="plan-preview-year" data-period="'+year+'"><h4>'+(year==='ura'?'URA 파이널즈':SCHEDULE_YEAR_KO[year])+'</h4><div class="plan-preview-cells">'+cells+'</div></section>';
  }).join('');
  const tabs='<div class="plan-preview-year-tabs" role="tablist" aria-label="미리보기 연도">'
-  +SCHEDULE_YEAR_ORDER.map(year=>'<button type="button" role="tab" data-plan-preview-year="'+year+'" aria-selected="'+(planPreviewYear===year)+'" class="'+(planPreviewYear===year?'active':'')+'">'+SCHEDULE_YEAR_KO[year]+'</button>').join('')
+  +periods.map(year=>'<button type="button" role="tab" data-plan-preview-year="'+year+'" aria-selected="'+(planPreviewYear===year)+'" class="'+(planPreviewYear===year?'active':'')+'">'+SCHEDULE_YEAR_KO[year]+'</button>').join('')
   +'</div>';
  root.innerHTML='<div class="plan-preview-title"><strong>'+escapeHTML(plan.name)+'</strong><small>'+escapeHTML(scheduleCharacterLabel(source.character))+' · '+escapeHTML(scheduleScenarioLabel(source.scenario))+'</small></div><div class="plan-share-actions"><button type="button" id="plan-copy">코드 복사</button><button type="button" id="plan-capture">스크린샷</button></div>'+tabs+'<div class="plan-preview-years" data-active-preview-year="'+planPreviewYear+'">'+sections+'</div>';
 }
@@ -1383,6 +1408,7 @@ function switchServer(next){
  schedulePlans=readSchedulePlans();
  scheduleEditingPlan=null;scheduleRunBeforeEdit=null;
  try{scheduleActivePlanId=devStorage.getItem(scheduleKey('active-plan'))||''}catch(e){scheduleActivePlanId=''}
+ if(scheduleCompletedPrefix()===72&&scheduleLength()===78)scheduleCurrent.year='ura';
  scheduleMigratePreviousGuide();
  $('scenario').value=state.scenario||'';
  renderSchedule();
@@ -1434,7 +1460,7 @@ function counterSyncFriendOuting(year,i,oldAction,newAction,wasRecorded){
 }
 function counterClearFriendOutingLinks(){
  for(const key of Object.keys(state.friendOutingLinks||{})){
-  const m=/^(junior|classic|senior)-(\d+)$/.exec(key);
+  const m=/^(junior|classic|senior|ura)-(\d+)$/.exec(key);
   if(m)counterUnlinkFriendOuting(m[1],Number(m[2]));
   else delete state.friendOutingLinks[key];
  }

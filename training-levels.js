@@ -12,15 +12,16 @@ const TrainingLevels=(()=>{
   return year>0&&(month===7||month===8);
  }
  function calculate(schedule,completedTurns=0){
-  const completed=Math.max(0,Math.min(72,Math.trunc(Number(completedTurns)||0)));
-  const nextTurn=completed<72?completed+1:72;
+  const total=schedule?.scenario==='no_ura'?72:78;
+  const completed=Math.max(0,Math.min(total,Math.trunc(Number(completedTurns)||0)));
+  const nextTurn=completed<total?completed+1:total;
   const summerCamp=completed<72&&isSummerCamp(nextTurn);
   // Year transition occurs before classic turn 25 and senior turn 49.
   const yearBoost=(completed>=24?1:0)+(completed>=48?1:0);
   const counts=Object.fromEntries(TYPES.map(([type])=>[type,0]));
   for(let turn=1;turn<=completed;turn++){
    if(isSummerCamp(turn))continue; // summer camp never contributes to training level
-   const year=['junior','classic','senior'][Math.floor((turn-1)/24)];
+   const year=['junior','classic','senior','ura'][Math.floor((turn-1)/24)];
    const action=schedule?.turns?.[year]?.[(turn-1)%24];
    if(Object.hasOwn(counts,action))counts[action]++;
   }

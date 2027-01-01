@@ -1722,3 +1722,17 @@ body.skill-compare-dialog-open{overflow:hidden}
 #plan-shot{width:100%;max-height:63dvh;object-fit:contain}
 #plan-share [hidden]{display:none!important}
 #plan-download,#plan-read{background:#217656;color:white;border:1px solid #61b799;border-radius:7px;text-decoration:none;display:inline-flex;align-items:center;font-weight:bold}
+
+.schedule-year-tabs,#plan-panel .plan-preview-year-tabs{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr}
+.schedule-year-tabs button[hidden],.schedule-onsen-dig-area[hidden]{display:none!important}
+.schedule-year-section[data-period="ura"],.plan-preview-year[data-period="ura"]{grid-column:1/-1}
+#schedule-panel [data-period="ura"] .schedule-year-grid,
+#plan-panel [data-period="ura"] .plan-preview-cells{grid-template-columns:repeat(3,minmax(0,1fr))}
+@container schedule-workspace (min-width:1050px){
+ #schedule-panel [data-period="ura"] .schedule-year-grid{grid-template-columns:repeat(6,minmax(0,1fr));max-width:780px;margin:auto}
+}
+@container plan-preview (min-width:981px){
+ #plan-panel [data-period="ura"] .plan-preview-cells{grid-template-columns:repeat(6,minmax(0,1fr));max-width:calc(50% - 6px);margin:auto}
+}
+#plan-panel .plan-preview-years[data-active-preview-year="ura"] [data-period="ura"]{display:block}
+#plan-panel .plan-preview-year[data-period="ura"] h4{text-align:center}
