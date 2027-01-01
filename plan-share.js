@@ -151,7 +151,7 @@ const PlanShare=(()=>{
      el.style.backgroundImage=data?'url("'+data+'")':'none';
     }
    }));
-   Object.assign(frozen.style,{position:'relative',left:'auto',top:'auto',margin:'0'});
+   Object.assign(frozen.style,{position:'static',inset:'auto',margin:'0'});
    xml=new XMLSerializer().serializeToString(frozen);
   }finally{copy.remove()}
   const scale=Math.min(2,8000/width,8000/height,Math.sqrt(15000000/(width*height)));
