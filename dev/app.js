@@ -76,44 +76,6 @@ function renderResetActions(){
  $('schedule-reset').hidden=!shouldShowScheduleReset(ids);
  $('schedule-reset').dataset.targets='schedule';
 }
-function updateScenarioFrameWidth(){
- const workspace=$('workspace'),record=$('schedule-panel');
- if(!workspace||!record)return;
- // Measure the actual two-frame record width rather than deriving it from
- // percentages. This also preserves the browser's fractional-pixel rounding.
- const expanded=workspace.classList.contains('scenario-expanded');
- const middlePanel=$('schedule-scenario-status');
- const panelWasHidden=middlePanel.hidden;
- // Temporarily restore the true 2-frame layout for a precise measurement.
- // Changes happen synchronously before painting, with no visible flicker.
- middlePanel.hidden=true;
- if(expanded)workspace.classList.remove('scenario-expanded');
- const recordWidth=record.getBoundingClientRect().width;
- const styles=getComputedStyle(workspace);
- const inner=workspace.clientWidth-parseFloat(styles.paddingLeft)-parseFloat(styles.paddingRight);
- const gap=parseFloat(styles.columnGap)||8;
- if(expanded)workspace.classList.add('scenario-expanded');
- middlePanel.hidden=panelWasHidden;
- if(recordWidth>0)workspace.style.setProperty('--scenario-record-width',recordWidth+'px');
- // Match the counter frame's right edge to the 5th event button,
- // leaving only the panel's normal right padding after the button.
- // This also shortens each slot divider, since it fills the panel width.
- const counter=$('counter-panel');
- const controls=counter.querySelector('.slot .event-controls');
- const counterRect=counter.getBoundingClientRect();
- const controlRect=controls?.getBoundingClientRect();
- const counterStyle=getComputedStyle(counter);
- const rightInset=(parseFloat(counterStyle.paddingRight)||0)+(parseFloat(counterStyle.borderRightWidth)||0);
- const counterNeeded=controlRect?.width>0
-  ?Math.ceil(controlRect.right-counterRect.left+rightInset)
-  :76+7+326+18;
- // Preserve the record frame's measured width, and transfer all remaining
- // horizontal counter whitespace to the middle scenario frame.
- const middleAvailable=inner-2*gap-recordWidth-counterNeeded;
- const middle=Math.max(0,middleAvailable);
- workspace.style.setProperty('--scenario-middle-width',middle.toFixed(2)+'px');
-}
-window.addEventListener('resize',updateScenarioFrameWidth);
 function applyLayout(){
  if(layout.mode==='split'&&layout.tool==='counter')layout.tool='memo';
  const ids=visibleToolIds(),workspace=$('workspace'),solo=isSoloLayout(),planOnly=layout.tool==='plan'||layout.tool==='supportSkills';
@@ -122,11 +84,6 @@ function applyLayout(){
  workspace.classList.toggle('reversed',!solo&&layout.reversed);
  workspace.style.setProperty('--counter-share',layout.ratio+'fr');
  workspace.style.setProperty('--other-share',(100-layout.ratio)+'fr');
- // Preserve the recording frame's exact two-column width when the middle opens.
- workspace.style.setProperty('--scenario-record-fraction',String((100-layout.ratio)/100));
- // Keep the original recording width; use part of counter space for the middle.
- // Target the width of the five support-event buttons / card name field.
- updateScenarioFrameWidth();
  for(const [id,tool] of Object.entries(TOOLS))$(tool.element).hidden=!ids.includes(id);
  if(ids.includes('plan')&&scheduleEditingPlan){$('plan-panel').hidden=true;$('schedule-panel').hidden=false;}
  $('split-toggle').checked=layout.mode==='split';
@@ -144,11 +101,6 @@ function applyLayout(){
  });
  renderResetActions();
  saveLayout();
- // The flyout belongs only to the live cultivation view.
- if(typeof scenarioStatusOpen!=='undefined'){
-  if(!ids.includes('schedule'))scenarioStatusOpen=false;
-  renderScheduleScenarioStatus();
- }
 }
 function resetTargets(button){
  const ids=(button.dataset.targets||'').split(',').filter(id=>Object.hasOwn(TOOLS,id));
@@ -712,51 +664,6 @@ function renderScheduleTrainingLevels(){
  const status=TrainingLevels.calculate(scheduleCurrent,completed);
  $('schedule-training-grid').innerHTML=status.levels.map(e=>`<div class="schedule-level-item" aria-label="${e.label} Lv.${e.level}, 일반 훈련 ${e.count}회"><span class="type-icon type-icon-${e.type} schedule-level-type-icon" aria-hidden="true"></span><span class="schedule-level-name">${e.label}</span><strong>Lv.${e.level}</strong><small>${status.summerCamp?'합숙':e.baseLevel===5?'MAX':e.count%4+'/4회'}</small></div>`).join('');
 }
-// Scenario status is derived from the current run and never written back to storage.
-// Future scenario implementations can register renderers without altering training levels.
-const SCHEDULE_SCENARIO_STATUS_RENDERERS={
- onsen(source,turn){
-  const safeTurn=Math.max(1,Math.min(72,turn));
-  const year=SCHEDULE_YEAR_ORDER[Math.floor((safeTurn-1)/24)];
-  const index=(safeTurn-1)%24;
-  const ticket=scheduleOnsenTicketStatus(year,index,source);
-  const ticketText=ticket.turn?(ticket.superRecovery?'초회복':'회복')+' · '+ticket.turn+'/2턴':'적용 중인 효과 없음';
-  const stateYear=SCHEDULE_YEAR_ORDER[Math.floor((safeTurn-1)/24)]||'junior';
-  const stateIndex=Math.max(0,(safeTurn-1)%24);
-  const selectedDig=scheduleOnsenEvents(stateYear,stateIndex,source).find(id=>Object.hasOwn(SCHEDULE_ONSEN_DIGS,id));
-  const digText=selectedDig?SCHEDULE_ONSEN_DIGS[selectedDig].label:'선택 없음';
-  return '<span class="schedule-scenario-status-item" title="온천권 효과: '+escapeHTML(ticketText)+'"><span>온천권</span><strong>'+escapeHTML(ticketText)+'</strong></span>'
-   +'<span class="schedule-scenario-status-item" title="해당 턴 굴착: '+escapeHTML(digText)+'"><span>굴착</span><strong>'+escapeHTML(digText)+'</strong></span>';
- }
-};
-let scenarioStatusOpen=false;
-function renderScheduleScenarioStatus(){
- const panel=$('schedule-scenario-status'),toggle=$('schedule-scenario-status-toggle');
- if(!panel||!toggle)return;
- const renderer=SCHEDULE_SCENARIO_STATUS_RENDERERS[scheduleCurrent.scenario];
- const canShow=!scheduleEditingPlan&&Boolean(renderer)&&!$('schedule-panel').hidden;
- toggle.hidden=!renderer||Boolean(scheduleEditingPlan);
- if(!canShow)scenarioStatusOpen=false;
- panel.hidden=!canShow||!scenarioStatusOpen;
- if(!panel.hidden)updateScenarioFrameWidth();
- $('workspace').classList.toggle('scenario-expanded',!panel.hidden);
- toggle.setAttribute('aria-expanded',String(!panel.hidden));
- toggle.textContent=panel.hidden?'◀ 시나리오 현황':'▶ 시나리오 현황';
- if(panel.hidden){
-  $('schedule-scenario-status-content').replaceChildren();
-  return;
- }
- $('schedule-scenario-status-name').textContent=scheduleScenarioLabel(scheduleCurrent.scenario);
- $('schedule-scenario-status-content').innerHTML=renderer(scheduleCurrent,scheduleCurrentTurn());
-}
-$('schedule-scenario-status-toggle').addEventListener('click',()=>{
- scenarioStatusOpen=!scenarioStatusOpen;
- renderScheduleScenarioStatus();
-});
-document.addEventListener('keydown',e=>{
- if(e.key==='Escape'&&scenarioStatusOpen){scenarioStatusOpen=false;renderScheduleScenarioStatus();}
-});
-
 // The selected plan is an editable starting snapshot, not a display overlay.
 function scheduleInitialRun(){
  const run=normalizeSchedule(scheduleActivePlan()?.schedule||emptySchedule());
@@ -970,7 +877,6 @@ function renderSchedule(){
   btn.setAttribute('aria-selected',String(active));
  });
  renderScheduleTrainingLevels();
- renderScheduleScenarioStatus();
  $('schedule-grid').innerHTML=SCHEDULE_YEAR_ORDER.map(year=>{
   const cells=scheduleCurrent.turns[year].map((action,i)=>{
     const source=scheduleCurrent;
@@ -1460,8 +1366,8 @@ $('server-mode').addEventListener('change',e=>switchServer(e.target.value));
 function koreaDate(){
  return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 }
-function visibleCard(c){
- return serverMode==='jp'||(typeof c.releaseKo==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(c.releaseKo)&&c.releaseKo<=koreaDate());
+function visibleCard(c,today=koreaDate()){
+ return serverMode==='jp'||(typeof c.releaseKo==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(c.releaseKo)&&c.releaseKo<=today);
 }
 function findCard(id){return cards.find(c=>String(c.id)===String(id))}
 // A confirmed friend outing counts as one sequential event on the equipped friend support.
@@ -1584,24 +1490,8 @@ async function renderPhoto(i){
  img.src=src;
  if(stillCurrent())box.replaceWith(img);
 }
-async function loadRemoteImageIndex(){
- try{
-  const response=await fetch('./data/image_sources.json');
-  if(!response.ok)throw Error('Image URL index missing');
-  const index=await response.json();
-  if(index&&typeof index.images==='object'&&!Array.isArray(index.images))
-   remoteImages={...remoteImages,...index.images};
-  if(!$('card-picker').hidden)pickerRender();
- }catch(e){console.debug('Using on-demand wiki image lookup',e)}
- imageIndexReady=true;
- state.slots.forEach((_,i)=>{
-  const box=$('photo-'+i);
-  if(box&&box.classList.contains('placeholder'))renderPhoto(i);
- });
-}
-loadRemoteImageIndex();
 
-function render(){
+function render(persist=true){
  const target=$('slots');
  // Keep image nodes already attached to this card. Recreating them causes
  // unnecessary requests to the external thumbnail service on every refresh.
@@ -1617,7 +1507,7 @@ function render(){
    placeholder.replaceWith(photo);
   }else renderPhoto(i);
  });
- save();
+ if(persist)save();
 }
 function updateEvents(i){const s=state.slots[i];document.querySelectorAll('[data-step]').forEach(b=>{const [slot,n]=b.dataset.step.split(':').map(Number);if(slot!==i)return;const on=s.step>=n;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))});document.querySelectorAll('[data-random]').forEach(b=>{const [slot,n]=b.dataset.random.split(':').map(Number);if(slot!==i)return;const on=!!s.random[n];b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))})}
 // Image gallery card picker: uses the existing card DB and external thumbnail index.
@@ -1664,8 +1554,9 @@ window.umamemoOpenSupportPicker=function({title='서포트 카드 선택',filter
  return true;
 };
 function pickerFiltered(){
+ const today=koreaDate();
  return cards.filter(c=>{
-  if(!visibleCard(c))return false;
+  if(!visibleCard(c,today))return false;
   if(pickerExternal?.filter&&!pickerExternal.filter(c))return false;
   if(pickerType!=='전체'&&c.type!==pickerType)return false;
   if(c.rarity!==pickerRarity)return false;
@@ -1687,7 +1578,7 @@ function pickerRender(){
   const src=remoteImages[String(c.id)],name=escapeHTML(cardLabel(c));
   const image=validRemoteURL(src)?
    `<img src="${escapeHTML(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:
-   '<span class="picker-noimage">이미지 없음</span>';
+   '<span class="picker-noimage">'+name+'</span>';
   return `<button type="button" class="picker-card" data-picker-card="${c.id}" title="${name}" aria-label="${escapeHTML(c.rarity)} ${escapeHTML(c.type)} ${name}">${image}</button>`;
  }).join(''):'<div class="picker-empty">검색 조건에 맞는 카드가 없습니다.</div>';
  const pager=$('picker-pager');
@@ -1709,6 +1600,13 @@ $('picker-pager').addEventListener('click',e=>{
  const b=e.target.closest('[data-picker-page]');if(!b||b.disabled)return;
  pickerPage=Number(b.dataset.pickerPage);pickerRender();
 });
+$('picker-grid').addEventListener('error',e=>{
+ if(e.target.tagName!=='IMG')return;
+ const fallback=document.createElement('span');
+ fallback.className='picker-noimage';
+ fallback.textContent=e.target.closest('button').title;
+ e.target.replaceWith(fallback);
+},true);
 $('picker-grid').addEventListener('click',e=>{
  const b=e.target.closest('[data-picker-card]');if(!b||pickerSlot===null)return;
  const c=findCard(b.dataset.pickerCard);if(!c||!visibleCard(c))return;
@@ -1765,4 +1663,73 @@ initWorkspace();
 applyUiTexts();
 renderSchedule();
 loadScheduleDatabase();
-fetch('./data/support_cards.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('DB HTTP '+r.status);return r.json()}).then(d=>{cards=d;render()}).catch(err=>{toast('DB를 읽지 못했습니다. 웹 서버에서 실행하세요.');console.error(err)});
+
+// The scheduled updater writes the shared data directory, not dev/data.
+// Pages may lag behind bot commits. Check the repository on Pages as well.
+window.umamemoCatalog={get cards(){return cards},get images(){return remoteImages}};
+const catalogInterval=60*60*1000;
+let catalogBusy=false,lastCatalogCheck=0,catalogSignature='';
+async function catalogJSON(url){
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),10000);
+ try{
+  const response=await fetch(url,{cache:'no-store',signal:controller.signal,credentials:'omit'});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  return await response.json();
+ }finally{clearTimeout(timeout)}
+}
+async function readCatalog(base){
+ const [list,index]=await Promise.all([
+  catalogJSON(base+'support_cards.json'),
+  catalogJSON(base+'image_sources.json').catch(()=>null)
+ ]);
+ if(!Array.isArray(list)||!list.length||!list.every(c=>Number.isSafeInteger(c?.id)&&c.id>0&&c.typeRaw&&c.rarity&&c.nameKo))
+  throw Error('잘못된 서포트 카드 목록');
+ const ids=new Set(list.map(c=>c.id));
+ if(ids.size!==list.length||cards.some(c=>!ids.has(c.id)))throw Error('카드 ID 중복 또는 누락');
+ const images={};
+ for(const {id} of list){
+  const url=index?.images?.[id];
+  images[id]=validRemoteURL(url)?url:remoteImages[id]||'https://umamusu.wiki/w/thumb.php?f=Support_Card_'+id+'.png&width=180';
+ }
+ const signature=JSON.stringify([list,images]);
+ if(signature===catalogSignature)return;
+ catalogSignature=signature;
+ cards=list;
+ remoteImages=images;
+ imageIndexReady=true;
+ render(false);
+ pickerRender();
+ window.dispatchEvent(new CustomEvent('umamemo-catalog',{detail:{cards,images}}));
+}
+async function refreshCatalog(){
+ if(catalogBusy||(cards.length&&document.hidden))return;
+ catalogBusy=true;
+ const pages=location.hostname==='doksun.github.io';
+ let ok=false;
+ try{
+  if(!lastCatalogCheck||!pages){
+   try{await readCatalog('../data/');ok=true}catch(e){console.warn('공용 카드 목록 로드 실패',e)}
+  }
+  if(pages){
+   try{await readCatalog('https://raw.githubusercontent.com/DokSun/umamemo/main/data/');ok=true}
+   catch(e){
+    console.warn('최신 카드 목록 확인 실패',e);
+    if(lastCatalogCheck){
+     try{await readCatalog('../data/');ok=true}catch(localError){console.warn(localError)}
+    }
+   }
+  }
+  if(!cards.length){
+   try{await readCatalog('./data/');toast('임시 카드 목록을 사용 중입니다. 자동으로 다시 확인합니다.')}
+   catch(e){toast('카드 목록을 불러오지 못했습니다. 자동으로 다시 시도합니다.')}
+  }
+  if(ok)lastCatalogCheck=Date.now();
+ }finally{catalogBusy=false}
+}
+function checkCatalog(){
+ if(Date.now()-lastCatalogCheck>=catalogInterval)refreshCatalog();
+}
+document.addEventListener('visibilitychange',checkCatalog);
+setInterval(checkCatalog,60000);
+refreshCatalog();

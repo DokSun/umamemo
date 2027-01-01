@@ -21,7 +21,7 @@
  const candidateLimit=8,resultsPageSize=25;
  let activeSlot=null,pickerPage=0;
  const pickerPageSize=24;
- let imageIndex={};
+ let imageIndex={},skillLoadFailed=false;
  const imageURL=id=>{
   const src=imageIndex[String(id)];
   try{return typeof src==='string'&&new URL(src).protocol==='https:'?src:null}catch{return null}
@@ -78,7 +78,9 @@
   return result;
  };
  const cardLabel=id=>{const c=cardById.get(Number(id));return c?cardName(c):'미선택'};
- const cardCount=id=>entryMap([id]).size;
+ const missingSkills=id=>(kind!=='event'&&!Array.isArray(hints?.cards?.[id]))||
+  (kind!=='hint'&&!Array.isArray(events?.cards?.[id]));
+ const cardCount=id=>missingSkills(id)?'정보 대기':entryMap([id]).size+'종';
  function renderTypeSelector(){
   const area=root.querySelector('#skill-compare-type-configuration');
   area.hidden=mode!=='decks';
@@ -111,7 +113,7 @@
      const card=cardById.get(id);
      return '<div class="skill-compare-candidate">'
       +'<button type="button" class="skill-compare-slot-art" data-skill-pick="'+i+'" data-skill-replace="'+j+'" aria-label="'+esc(typeNames[type]+' · '+(card?cardName(card):'카드 선택'))+'">'+cardArt(id)+'</button>'
-      +'<span class="skill-compare-candidate-count">'+cardCount(id)+'종</span>'
+      +'<span class="skill-compare-candidate-count">'+cardCount(id)+'</span>'
       +'<button type="button" class="skill-compare-remove" data-skill-candidate-remove="'+i+':'+j+'" aria-label="'+esc(typeNames[type]+' 후보 제거')+'">×</button></div>';
     }).join('');
     return '<div class="skill-compare-candidate-column"><strong>'+typeNames[type]+'</strong>'
@@ -129,7 +131,7 @@
     +'<button type="button" class="skill-compare-slot-art" data-skill-pick="'+i+'" aria-label="'+esc(labels[mode][i]+': '+(card?cardName(card):'서포트카드 선택'))+'">'
     +(card?cardArt(card.id):'<span class="skill-compare-add-mark">＋</span>')+'</button>'
     +'<button type="button" class="skill-compare-slot-name" data-skill-pick="'+i+'" title="'+esc(card?cardName(card):'서포트카드 선택')+'">'+esc(card?cardName(card):'카드 선택')+'</button>'
-    +'<span class="skill-compare-slot-meta">'+(card?cardCount(card.id)+'종 · '+esc(cardDesc(card)):'미선택')+'</span>'
+    +'<span class="skill-compare-slot-meta">'+(card?cardCount(card.id)+' · '+esc(cardDesc(card)):'미선택')+'</span>'
     +(card?'<button type="button" class="skill-compare-remove" data-skill-remove="'+i+'" aria-label="'+esc(labels[mode][i])+' 제거">×</button>':'')
     +'</div>';
   }).join('');
@@ -175,7 +177,7 @@
    return '<th scope="col" class="skill-compare-matrix-card" title="'+esc(name)+'"><div class="skill-compare-matrix-card-heading">'
     +(id?'<span class="skill-compare-matrix-portrait">'+cardArt(id)+'</span>':'<span class="skill-compare-matrix-portrait empty">＋</span>')
     +'<span class="skill-compare-matrix-label">'+esc(labels[mode][i])+'</span>'
-    +'<span class="skill-compare-matrix-card-count">'+(id?cardCount(id)+'종':'0종')+'</span></div></th>';
+    +'<span class="skill-compare-matrix-card-count">'+(id?cardCount(id):'0종')+'</span></div></th>';
   }).join('');
   return '<section class="skill-compare-table-wrap"><h3>'+esc(heading)+'</h3>'
    +'<div class="skill-compare-scroll"><table class="skill-compare-matrix"><thead><tr><th scope="col" class="skill-compare-matrix-skill">스킬</th>'
@@ -277,9 +279,16 @@
  }
  function renderResults(){
   const out=root.querySelector('#skill-compare-results');
+  if(skillLoadFailed){out.textContent='스킬 DB를 불러오지 못했습니다. 페이지를 새로고침해 주세요.';return}
   if(!cards.length||!hints||!events){out.innerHTML='<p class="skill-compare-note">서포트카드 및 스킬 DB를 불러오는 중입니다.</p>';return}
   const ids=currentIds(),picked=ids.filter(Boolean),map=entryMap(ids);
   if(!picked.length&&mode!=='decks'){out.innerHTML='<p class="skill-compare-note">카드를 선택하면 비교 결과가 표시됩니다.</p>';return}
+  const selected=mode==='decks'?candidates.filter((_,i)=>typeCounts()[i]>0).flat():picked;
+  const missing=selected.filter(missingSkills);
+  if(missing.length){
+   out.innerHTML='<p class="skill-compare-validation">선택한 획득 경로의 스킬 정보가 없어 비교를 보류합니다. '+missing.map(id=>esc(cardLabel(id))).join(', ')+'</p>';
+   return;
+  }
   const values=[...map.values()],total=values.reduce((n,x)=>n+x.cards.size,0),duplicated=values.filter(x=>x.cards.size>=2).length;
   let html='<div class="skill-compare-stats">'+statBox('고유 스킬',values.length+'종')+statBox('중복 스킬',duplicated+'종')+statBox('총 카드별 스킬 항목',total+'건')+'</div>';
   if(mode==='team'){
@@ -383,16 +392,24 @@
   candidates=[[],[],[],[],[]];typeSlots=defaultTypeSlots();page=0;closeCombinationDetail();read();
   render();
  });
+ function updateCatalog(list,images){
+  imageIndex=images;
+  cards=list.filter(c=>!['friend','group'].includes(c.typeRaw));
+  cardById=new Map(cards.map(c=>[c.id,c]));
+  render();
+ }
+ window.addEventListener('umamemo-catalog',e=>updateCatalog(e.detail.cards,e.detail.images));
  async function load(){
   try{
-   const responses=await Promise.all(['support_cards.json','support_skill_hints.json','support_skill_events.json','image_sources.json'].map(f=>fetch('./data/'+f,{cache:'no-store'})));
-   if(responses.some(x=>!x.ok))throw Error('서포트 카드/스킬/이미지 DB HTTP 오류');
-   const [allCards,hintData,eventData,imageData]=await Promise.all(responses.map(x=>x.json()));
-   cards=allCards;hints=hintData;events=eventData;
-   imageIndex=imageData?.images&&typeof imageData.images==='object'?imageData.images:{};
-   cards=cards.filter(c=>!['friend','group'].includes(c.typeRaw));cardById=new Map(cards.map(c=>[c.id,c]));
-   read();render();
-  }catch(err){console.error('서포트 스킬 비교 DB 로딩 실패',err);root.querySelector('#skill-compare-results').textContent='스킬 DB를 불러오지 못했습니다. 페이지를 새로고침해 주세요.'}
+   const data=await Promise.all(['support_skill_hints.json','support_skill_events.json'].map(f=>catalogJSON('./data/'+f)));
+   [hints,events]=data;
+   render();
+  }catch(err){
+   console.error('스킬 DB 로딩 실패',err);
+   skillLoadFailed=true;renderResults();
+  }
  }
- render();load();
+ read();
+ updateCatalog(window.umamemoCatalog.cards,window.umamemoCatalog.images);
+ load();
 })();
