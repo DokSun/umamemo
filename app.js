@@ -307,7 +307,7 @@ function scheduleCharacterLabel(value){
 function scheduleGoalAt(year,i,source=scheduleCurrent){
  if(year==='ura'){
   if(source.scenario==='no_ura'||i%2===0)return null;
-  return {t:73+i,ura:true,o:[{n:URA_DATES[i],ko:URA_DATES[i],g:'URA',d:'URA 파이널즈 · 1착'}]};
+  return {t:73+i,ura:true,o:[{n:URA_DATES[i],ko:URA_DATES[i],g:'URA',rid:({1:9020,3:9010,5:9001})[i],d:'URA 파이널즈 · 1착'}]};
  }
  const character=findScheduleCharacter(source.character);
  if(!character)return null;
@@ -437,8 +437,8 @@ const SCHEDULE_ACTIONS={
 // Entries are merged with the shared actions without replacing existing IDs.
 const SCHEDULE_SCENARIO_ACTIONS={
  basic:{},no_ura:{},
- island:{island_train:{label:'섬트레',image:'./assets/ui/island-training.svg',unlocksAt:3}},
- onsen:{pr:{label:'PR활동',image:'./assets/ui/pr-training-matched.svg',unlocksAt:3}}
+ island:{island_train:{label:'섬트레',typeIcon:'island',unlocksAt:3}},
+ onsen:{pr:{label:'PR활동',typeIcon:'pr',unlocksAt:3}}
 };
 // The nine original Onsen excavation icons are arranged in the order uploaded.
 // spriteIndex maps that visual order to the source image order in the sprite sheet.
@@ -865,7 +865,7 @@ function scheduleActionIcon(action){
  if(action.friendBadge)return '<span class="schedule-friend-outing-art"><img class="schedule-action-image" src="'+escapeHTML(action.image)+'" alt="" aria-hidden="true" loading="lazy"><img class="schedule-friend-marker" src="./assets/ui/friend-outing-badge.svg" alt="" aria-hidden="true"></span>';
  if(action.image)return '<img class="schedule-action-image" src="'+escapeHTML(action.image)+'" alt="" aria-hidden="true" loading="lazy">';
  if(action.text)return '<span class="schedule-pr-icon" aria-hidden="true">'+escapeHTML(action.text)+'</span>';
- if(action.typeIcon&&['speed','stamina','power','guts','wisdom','friend','group'].includes(action.typeIcon))
+ if(action.typeIcon&&['speed','stamina','power','guts','wisdom','friend','group','island','pr'].includes(action.typeIcon))
   return '<span class="type-icon type-icon-'+action.typeIcon+' schedule-type-icon" aria-hidden="true"></span>';
  return '<span class="schedule-emoji-icon" aria-hidden="true">'+escapeHTML(action.icon||'•')+'</span>';
 }
@@ -878,11 +878,24 @@ function scheduleBannerHtml(race){
    +((race?.n==='Junior Make Debut'||Number.isInteger(Number(race?.rid))&&Number(race.rid)>0)?' hidden':'')+'>'
    +'<span class="schedule-ko-banner-grade">'+escapeHTML(grade||'목표')+'</span>'
    +'<span class="schedule-ko-banner-name">'+escapeHTML(label)+'</span></span>';
- const id=race?.n==='Junior Make Debut'?9002:Number(race?.rid);
+ // Legacy goal IDs for Queen Elizabeth II Cup and M.C. Nambu Hai.
+ const rid=Number(race?.rid);
+ const id=race?.n==='Junior Make Debut'?9002:({1034:1017,1030:1110})[rid]||rid;
+ // No Korean source banner exists for Uzumasa Stakes.
+ if(id===4124)return '<span class="schedule-ko-banner uzumasa-banner"><span>OP ◆ 교토</span><strong>우즈마사<br>스테이크스</strong></span>';
  if(!Number.isInteger(id)||id<=0)return fallback;
  const url='https://media.gametora.com/umamusume/races/banners/ko/'+id+'.png';
- return '<img class="schedule-race-banner" src="'+url+'" alt="" loading="lazy"'
+ return '<img class="schedule-race-banner" data-race-id="'+id+'" src="'+url+'" alt="" loading="lazy"'
   +' onerror="this.hidden=true;this.nextElementSibling.hidden=false">'+fallback;
+}
+function scheduleCellIcon(goal,source,year,i,action,info){
+ if(scheduleGoalRequiresRace(goal))return scheduleBannerHtml(goal.o.find(o=>o.rid)||goal.o[0]);
+ if(action==='race'){
+  const selected=source.selectedRaces?.[year+'-'+i];
+  const race=selected&&scheduleRacesAt(year,i).find(r=>r.n===selected);
+  if(race?.rid)return scheduleBannerHtml(race);
+ }
+ return scheduleActionIcon(info);
 }
 function scheduleIsPrepTurn(year,i){return year==='junior'&&i<12}
 function scheduleIsLockedGoal(year,i){return scheduleGoalRequiresRace(scheduleGoalAt(year,i))}
@@ -938,11 +951,8 @@ function renderSchedule(){
    const display=(year==='junior'&&i<=12&&visibleAction==='race')?null:(scheduleAvailableActions(source.scenario)[visibleAction]||LEGACY_SCHEDULE_ACTIONS[visibleAction]||null);
    const seasonal=scheduleIsPrepTurn(year,i);
    const label=display?display.label:'행동 추가';
-   const selectedGoal=goal?.o.find(o=>o.rid)||goal?.o[0]||null;
    const mark=goal?'<span class="schedule-goal-marker" aria-hidden="true">'+(scheduleGoalRequiresRace(goal)?goal.c?'선택 목표':'목표':'기한')+'</span>':'';
-   // All optional race turns use the generic race action icon; only fixed
-   // target races render their database banner.
-   const icon=goal&&scheduleGoalRequiresRace(goal)?scheduleBannerHtml(selectedGoal):scheduleActionIcon(display);
+   const icon=scheduleCellIcon(goal,source,year,i,action,display);
 
    const extras=scheduleOnsenBadges(year,i,source);
    const extraTitle=source.scenario==='onsen'?[...scheduleOnsenEvents(year,i,source).map(k=>SCHEDULE_ONSEN_EVENTS[k]?.label).filter(Boolean),...(scheduleOnsenTicketTurn(year,i,source)===2?['온천 효과 2턴째']:[])].join(' · '):'';
@@ -1096,8 +1106,8 @@ $('schedule-grid').addEventListener('click',e=>{
   return;
  }
  const r= scheduleRacesAt(year,scheduleTurn);
- // Plans no longer select individual races.
- $('schedule-race-picker').hidden=true;
+ // Keep one-tap generic races. Reopen a race slot to specify its banner.
+ $('schedule-race-picker').hidden=!scheduleEditingPlan||!r.length||scheduleCurrent.turns[year][scheduleTurn]!=='race';
  const select=$('schedule-race-select');
  select.replaceChildren(new Option('출전할 레이스 선택',''));
  for(let i=0;i<r.length;i++)select.add(new Option(scheduleRaceName(r[i])+' · '+r[i].g+' · '+r[i].m+'m',String(i)));
@@ -1269,10 +1279,8 @@ function renderPlanPreview(){
  const sections=periods.map(year=>{
   const cells=source.turns[year].map((action,i)=>{
    const goal=scheduleGoalAt(year,i,source);
-   // Non-goal race selection is intentionally unspecified in cultivation plans.
    const info=scheduleAvailableActions(source.scenario)[action]||LEGACY_SCHEDULE_ACTIONS[action]||null;
-   const selectedGoal=goal?.o.find(o=>o.rid)||goal?.o[0]||null;
-   const icon=goal&&scheduleGoalRequiresRace(goal)?scheduleBannerHtml(selectedGoal):scheduleActionIcon(info);
+   const icon=scheduleCellIcon(goal,source,year,i,action,info);
    const marker=goal?'<span class="schedule-goal-marker" aria-hidden="true">'+(scheduleGoalRequiresRace(goal)?goal.c?'선택 목표':'목표':'기한')+'</span>':'';
    const badges=scheduleOnsenBadges(year,i,source);
    const seasonal=scheduleIsPrepTurn(year,i);

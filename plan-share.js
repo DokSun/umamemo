@@ -1,6 +1,31 @@
 'use strict';
 // UMA1 is stable across both servers and builds. A code contains only one plan.
 const PlanShare=(()=>{
+ // GameTora Korean race banners, grouped for on-demand same-origin PNG export.
+ const scriptUrl=document.currentScript?.src;
+ const packs=new Map();
+ async function bannerData(id){
+  const group=Math.floor(Number(id)/25);
+  if(!packs.has(group)){
+   const url=new URL('assets/race-banners/'+group+'.json',scriptUrl);
+   packs.set(group,fetch(url,{signal:AbortSignal.timeout(10000)}).then(r=>{
+    if(!r.ok)throw Error('Race banners '+r.status);
+    return r.json();
+   }).catch(()=>{packs.delete(group);return {}}));
+  }
+  const png=(await packs.get(group))[id];
+  return png?'data:image/png;base64,'+png:null;
+ }
+ // If the external image cannot load, restore the local copy on the calendar too.
+ document.addEventListener('error',async event=>{
+  const img=event.target;
+  if(!img.matches?.('img.schedule-race-banner[data-race-id]')||img.src.startsWith('data:'))return;
+  const data=await bannerData(img.dataset.raceId);
+  if(!data||!img.isConnected)return;
+  img.src=data;
+  img.hidden=false;
+  img.nextElementSibling.hidden=true;
+ },true);
  const actions=[null,'speed','stamina','power','guts','wisdom','rest','outing','race','pr','island_train','friend_outing','camp_rest','train','clinic','other'];
  const alphabet='0123456789abcdef';
  const years=SCHEDULE_YEAR_ORDER;
@@ -115,14 +140,17 @@ const PlanShare=(()=>{
    })());
    return urls.get(url);
   }
-  // Load external banners only as readable images. On failure use the exact
-  // same Korean fallback as the live preview rather than tainting the canvas.
   await Promise.all([...copy.querySelectorAll('img')].map(async img=>{
    img.removeAttribute('onerror');img.removeAttribute('loading');
-   const data=!img.hidden&&await inline(img.src);
-   if(data){img.src=data;return}
-   if(img.classList.contains('schedule-race-banner')&&img.nextElementSibling)
-    img.nextElementSibling.hidden=false;
+   const id=img.dataset.raceId;
+   const data=(id&&await bannerData(id))||await inline(img.src);
+   if(data){
+    img.hidden=false;
+    if(id&&img.nextElementSibling)img.nextElementSibling.hidden=true;
+    img.src=data;
+    return;
+   }
+   if(id)throw Error('Race banner '+id);
    img.remove();
   }));
   let width,height,xml;

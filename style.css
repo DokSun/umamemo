@@ -699,15 +699,10 @@ body.schedule-dialog-open{overflow:hidden}
 .schedule-onsen-ticket-choice[data-onsen-event="ticketSuper"]:disabled{opacity:.38}
 @media(max-width:370px){.schedule-onsen-sides{grid-template-columns:1fr}.schedule-onsen-ticket-options{grid-template-columns:repeat(2,minmax(0,1fr))}.schedule-onsen-ticket-area .schedule-onsen-subheading,.schedule-onsen-dig-area .schedule-onsen-subheading{min-height:0}}
 
-/* PR megaphone icon is the same 36x36 badge format as the five training icons. */
-.schedule-action-choices .schedule-action-option[data-schedule-action="pr"] > .schedule-action-image{width:36px;height:36px;max-width:100%;max-height:100%;aspect-ratio:1;object-fit:contain;border-radius:0}
-.schedule-cell-face > .schedule-action-image[src*="pr-training.png"]{position:relative;inset:auto;width:36px;height:36px;max-width:100%;max-height:100%;aspect-ratio:1;object-fit:contain;flex:none;border-radius:0}
-
-/* PR activity shares the native 128x128 format of the five supplied training icons. */
-.schedule-action-choices .schedule-action-option[data-schedule-action="pr"] > .schedule-action-image{width:36px;height:36px;max-width:100%;max-height:100%;aspect-ratio:1;object-fit:contain}
-.schedule-cell-face > .schedule-action-image[src*="pr-training-matched.svg"],
-.schedule-cell-face > .schedule-action-image[src$="island-training.svg"],
-#plan-panel .plan-preview-face.schedule-cell-face > .schedule-action-image[src$="island-training.svg"]{position:relative;inset:auto;width:36px;height:36px;max-width:100%;max-height:100%;aspect-ratio:1;object-fit:contain;flex:none;border-radius:0}
+/* All seven training badges share the same layout and responsive scaling. */
+.schedule-type-icon.type-icon-pr{background-image:url('./assets/ui/pr-training-matched.svg')}
+.schedule-type-icon.type-icon-island{background-image:url('./assets/ui/island-training.svg')}
+.schedule-type-icon.type-icon:is(.type-icon-pr,.type-icon-island){background-size:95% 95%;background-position:center}
 
 /* Optional guidance plan: planned turns appear only when actual turn has no record. */
 #schedule-panel .schedule-plan-edit-bar[hidden]{display:none!important}
@@ -1436,10 +1431,6 @@ header .header-settings-button{order:initial;margin-left:auto}
 .schedule-action-choices.with-sixth-training > [data-schedule-action="island_train"]{grid-column:span 5}
 .schedule-action-choices [data-schedule-action="island_train"]{background:#263b55;border-color:#435a76}
 .schedule-action-choices [data-schedule-action="island_train"].selected{background:#276e5a;border-color:#6fd5b2}
-.schedule-action-choices .schedule-action-option[data-schedule-action="island_train"] > .schedule-action-image{
- width:36px;height:36px;max-width:100%;max-height:100%;aspect-ratio:1;object-fit:contain;border-radius:0
-}
-
 /* Non-race objectives are deadline periods; overlays do not change grid sizing. */
 .schedule-year-grid{position:relative}
 .schedule-goal-period-outline:not(svg){
@@ -1495,3 +1486,10 @@ header .header-settings-button{order:initial;margin-left:auto}
 }
 #plan-panel .plan-preview-years[data-active-preview-year="ura"] [data-period="ura"]{display:block}
 #plan-panel .plan-preview-year[data-period="ura"] h4{text-align:center}
+
+.schedule-ko-banner.uzumasa-banner{
+ background:linear-gradient(125deg,#321847,#954477 35%,#65346a 60%,#281746);
+ border:1px solid #ffc785;gap:1px;padding:0;text-align:center;
+ font-size:clamp(9px,1vw,13px);font-weight:900;line-height:1.05;text-shadow:1px 1px 1px #280c33
+}
+.uzumasa-banner>span{font-size:8px;color:#ffe59d}
